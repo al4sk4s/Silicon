@@ -367,7 +367,7 @@ const NITIDEZ: [(u16, u8, u8); 12] = [
     (160, 4, 10),
 ];
 /// Padrão: segura 15 fps e deixa a qualidade cair antes da resolução (spec 016, pedido do dono).
-const FLUIDEZ: [(u16, u8, u8); 15] = [
+const FLUIDEZ: [(u16, u8, u8); 17] = [
     (512, 15, 80),
     (512, 15, 70),
     (512, 15, 60),
@@ -381,7 +381,9 @@ const FLUIDEZ: [(u16, u8, u8); 15] = [
     (320, 10, 25),
     (256, 10, 25),
     (256, 8, 20),
+    (224, 8, 18),
     (192, 8, 15),
+    (192, 6, 12),
     (160, 6, 10),
 ];
 /// Tempo máximo de um pedido inteiro (conversão); passou, desiste.
@@ -400,10 +402,11 @@ fn estimate(rate_bps: u64, secs: u32) -> u64 {
     rate_bps * u64::from(secs) * 11 / 10
 }
 
-/// Durações tentadas, da maior para a menor: se nem o último degrau cabe, encurta (o som acompanha).
-fn stages(eff: u32) -> Vec<u32> {
+/// Durações tentadas, da maior para a menor: se nem o último degrau bom cabe, encurta (o som
+/// acompanha). `fit` = duração que cabe nesse degrau (pela amostra); sem ela, metade.
+fn stages(eff: u32, fit: Option<u32>) -> Vec<u32> {
     let mut v = vec![eff];
-    for s in [eff / 2, 10] {
+    for s in [fit.unwrap_or(eff / 2), 10] {
         if s >= 10 && s < *v.last().unwrap_or(&0) {
             v.push(s);
         }
@@ -549,9 +552,18 @@ async fn to_animated_q(bytes: &[u8], o: &AnimOpts) -> Result<(Vec<u8>, Rung), Co
     let curto = dur <= 3.0; // barato: sem estimativa, vale a escada inteira
     let mut rates: Vec<Option<Option<u64>>> = vec![None; ladder.len()];
     let mut full = 0;
-    let sts = stages(eff);
-    // Antes do último estágio só vale a parte boa da escada: encurtar o vídeo é melhor que 160 px a 6 fps.
-    let piso = ladder.len() * 2 / 3;
+    // Antes do último estágio só valem os degraus com ≥ 256 px: encurtar o vídeo é melhor que 160–224 px.
+    let piso = ladder.iter().take_while(|r| r.0 >= 256).count();
+    // Duração que cabe no pior degrau bom: o 2º estágio é ela (ex.: 13 s) e não metade (15 s) nem 10 s.
+    let mut fit = None;
+    if !curto && eff > 10 {
+        let r = sample_rate(&path, dur, ladder[piso - 1], o.framing).await?;
+        rates[piso - 1] = Some(r);
+        fit = r
+            .filter(|&b| b > 0)
+            .map(|b| (o.max_bytes as u64 * 10 / (b * 11)) as u32);
+    }
+    let sts = stages(eff, fit);
     for (si, &st) in sts.iter().enumerate() {
         let lim = if si + 1 == sts.len() {
             ladder.len()
@@ -918,11 +930,14 @@ mod tests {
         assert_eq!(full_timeout(30), 120);
         assert_eq!(full_timeout(60), 240);
         assert_eq!(estimate(10_000, 30), 330_000);
-        assert_eq!(stages(60), [60, 30, 10]);
-        assert_eq!(stages(30), [30, 15, 10]);
-        assert_eq!(stages(12), [12, 10]);
-        assert_eq!(stages(10), [10]);
-        assert_eq!(stages(4), [4]);
+        assert_eq!(stages(60, None), [60, 30, 10]);
+        assert_eq!(stages(30, None), [30, 15, 10]);
+        assert_eq!(stages(30, Some(13)), [30, 13, 10]);
+        assert_eq!(stages(30, Some(8)), [30, 10]);
+        assert_eq!(stages(30, Some(40)), [30, 10]);
+        assert_eq!(stages(12, None), [12, 10]);
+        assert_eq!(stages(10, None), [10]);
+        assert_eq!(stages(4, None), [4]);
     }
 
     #[test]
