@@ -1,6 +1,6 @@
 # Spec 016 — Figurinhas bonitas e mais longas (qualidade, duração, iOS)
 
-Status: **rascunho — aguarda aprovação do dono** · Depende de: 004 (animadas), 005 (som), 014 (bug som 9–11 s)
+Status: **aprovada pelo dono em 2026-12-06** (decisões abaixo) · Depende de: 004 (animadas), 005 (som), 014 (bug som 9–11 s)
 Origem: comparação com o bot `coelhobugado/whatsapp-figurinhas-com-som` (2026-12-06) + queixa do dono: "figurinhas muito feias" e amigo no iPhone sem áudio.
 **Fora do escopo (decisão do dono): escolha de trecho (`/s 0:42-1:05`).** Fica para outra spec.
 
@@ -38,14 +38,14 @@ Origem: comparação com o bot `coelhobugado/whatsapp-figurinhas-com-som` (2026-
 ## Requisitos funcionais
 - **RF1 Encoder:** trocar `libwebp` por `libwebp_anim` e `format=rgba` por `yuv420p` na escada animada; manter `compression_level 5`. Teste: saída ainda é WebP animado 512×512, ≤ teto, com N quadros ≥ 2.
 - **RF2 Escada nova:** pelo menos q≥40 no primeiro degrau; só chegar a q<20 em último recurso. Substitui `ANIM_LADDER` (`convert.rs:28`). Recalibrar com os clips da fase 1.
-- **RF3 Teto de bytes por som:** com som, teto padrão **900 KB** (painel); sem som, 500 KB (limite oficial do WhatsApp, não mudar). Reserva para EXIF/metadados.
-- **RF4 Duração com som:** `sticker_sound_max_s` passa de 1..=10 para **1..=30** (padrão **15**, ver Perguntas); o ffmpeg usa `-t` = esse valor; sem som continua 10 s. O áudio acompanha a duração real.
+- **RF3 Teto de bytes por som:** com som, teto padrão **900 KB**, até 1500 (painel); sem som, 500 KB (limite oficial do WhatsApp, não mudar). Reserva para EXIF/metadados.
+- **RF4 Duração com som:** `sticker_sound_max_s` passa de 1..=10 para **1..=60** (padrão **30**, teto **60**); o ffmpeg usa `-t` = esse valor; sem som continua 10 s. O áudio acompanha a duração real.
 - **RF5 `duration_seconds` real:** declarar a duração real do Ogg (`ceil`), não o teto. **Absorve a fase B/RF4 da spec 014** (atualizar o status da 014 no mesmo commit). Manter a fase A (log `som_duracao_diverge`).
 - **RF6 Timeout proporcional:** `secs = max(25, 4 × duração)` por tentativa; teto total por pedido configurável. Semáforo continua `-j1`/um vídeo por vez.
 - **RF7 Painel (aba Figurinhas), reaproveitando chaves existentes:**
-  - `sticker_sound_max_s`: 1–30 (alarga o clamp em `config.rs`, o teste que hoje exige erro em 11, e o rótulo em `settings.rs`).
-  - `video_sticker_mode`: ganha 3º valor **`qualidade`** (encoder novo + escada nova), além de `silicon` e `malvin`. Padrão: `qualidade` depois de validado; até lá `silicon`.
-  - `sticker_sound_max_kb` (novo, 300–1000, padrão 900).
+  - `sticker_sound_max_s`: 1–60, padrão 30 (alarga o clamp em `config.rs`, o teste que hoje exige erro em 11, e o rótulo em `settings.rs`).
+  - `video_sticker_mode`: ganha 3º valor **`qualidade`** (encoder novo + escada nova), além de `silicon` e `malvin`. **Padrão: `qualidade`.**
+  - `sticker_sound_max_kb` (novo, 300–1500, padrão 900; subir conforme o teste [WA] de calibração; "o melhor que couber").
   - `sticker_framing`: `esticar` (padrão) | `cortar` | `inteiro`.
   - `sticker_priority`: `nitidez` (baixa fps antes de resolução) | `fluidez` (baixa resolução de trabalho antes do fps).
   - Todas com validação e fallback ao padrão (como `sticker_sound_max_s` hoje).
@@ -78,16 +78,16 @@ Origem: comparação com o bot `coelhobugado/whatsapp-figurinhas-com-som` (2026-
 
 ## Critérios de aceite
 1. Mesmo clip, modo `qualidade`: maior q médio e menos degraus baixos que hoje, medido no Debug (`figurinha_peso` + (fps,q)); visualmente melhor (dono aprova).
-2. Vídeo de 30 s com áudio sai ≤ teto, toca no Android, sem estourar timeout.
+2. Vídeo de 30 s (e de 60 s no limite) com áudio sai ≤ teto, toca no Android, sem estourar timeout.
 3. Duração declarada = duração real (±0,3 s); some o caso 9–11 s mudo (014).
 4. Painel altera cada opção e o próximo pedido usa o valor; valor inválido cai no padrão (testes de `config.rs`).
 5. Relatório do teste do iPhone do amigo registrado (versão, ícone, toca ou não).
 
-## Perguntas em aberto (padrão conservador)
-1. Duração padrão com som: **15 s** (padrão proposto) ou 30? 30 s a 900 KB força qualidade menor.
-2. `qualidade` já como padrão depois da fase 1, ou só opt-in? (proposto: padrão após aprovação visual do dono.)
-3. Manter "esticar" como padrão de enquadramento (decisão da 002)? (proposto: sim.)
-4. Teto 900 KB: aceitável dado relato de falha em ~983 KB? (proposto: sim, subir só após teste [WA].)
+## Decisões do dono (2026-12-06)
+1. Duração com som: **30 s padrão, teto 60 s** (painel). 2. `qualidade` **é o padrão**. 3. Enquadramento padrão **esticar** ("quadradinha"). 4. Teto de KB: o maior que tocar; configurável no painel, pode subir se precisar. Sem som segue 10 s / 500 KB.
+
+## Pendências (não bloqueiam)
+- Calibrar o teto de KB e os 60 s no WhatsApp real (Android e, se possível, iOS): relatos conflitantes (952 KB tocou / 983 KB falhou vs 1,36 MB tocou).
 
 ## Fases (resumo; detalhe vai no plan/tasks)
 1. **Bancada** (sem mexer no bot): script com 3–4 clips reais comparando encoder/escada/teto; calibra RF1–RF3.
