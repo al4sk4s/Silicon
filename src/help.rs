@@ -38,11 +38,12 @@ pub const CMDS: &[Cmd] = &[
     Cmd {
         name: "baixar",
         alias: &["dl", "download"],
-        short: "baixa vídeos e fotos do TikTok, Instagram e Facebook",
+        short: "baixa vídeos e fotos do TikTok, Instagram, Facebook e YouTube",
         long: "Mande */baixar link* ou responda uma mensagem que tenha o link.\n\
-               • Aceita TikTok, Instagram e Facebook.\n\
+               • Aceita TikTok, Instagram, Facebook e YouTube (vídeo e Shorts).\n\
                • Vídeos e também fotos/carrosséis (chegam como álbum, até 10 itens por link).\n\
-               • O vídeo vem na melhor qualidade; acima de 64 MB vai como arquivo.\n\
+               • Acima de 100 MB vai como arquivo; o teto é 100 MB (YouTube: 500 MB).\n\
+               • YouTube: _/baixar 1080 link_ (ou 720, 480, best). Sem opção = 720p.\n\
                • Responda um documento (GIF, foto, vídeo) com */baixar* e ele volta como mídia normal.\n\
                • Exemplo: _/baixar https://www.tiktok.com/..._\n\
                • Apelidos: /dl, /download.",
@@ -80,7 +81,7 @@ pub const CMDS: &[Cmd] = &[
 /// Seção "Novidades" da bio; atualizar a cada spec que lance função visível.
 pub const NOVIDADES: &[&str] = &[
     "Figurinhas animadas com som",
-    "Download de vídeos e fotos (TikTok, Instagram e Facebook)",
+    "Download de vídeos e fotos (TikTok, Instagram, Facebook e YouTube, com qualidade)",
     "Álbum de fotos de uma vez, como no WhatsApp",
     "Reação de emoji enquanto processa",
     "Figurinha e /baixar de GIF, foto e vídeo enviados como documento",

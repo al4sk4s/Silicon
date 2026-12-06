@@ -1,6 +1,6 @@
 # Spec 012 — `/baixar` com YouTube (vídeo e Shorts) e opção de qualidade
 
-Status: **decisões aprovadas pelo dono em 2026-12-06; falta aprovar o texto** · Depende de: 004-downloader, 009, 008 (ajuda) · Constituição 1.1.0 (sem emenda: nenhum acesso de rede novo)
+Status: **implementada (2026-12-06); falta validar no [WA]** · Depende de: 004-downloader, 009, 008 (ajuda) · Constituição 1.1.0 (sem emenda: nenhum acesso de rede novo)
 
 ## Por quê
 O grupo quer salvar vídeos do YouTube (normais e Shorts) sem sites cheios de anúncio. Hoje `validate` só aceita TikTok, Instagram e Facebook.

@@ -1,13 +1,30 @@
 //! Fluxo do `/baixar`: URL -> limite -> semáforo -> yt-dlp -> envio (spec 004).
-use super::{DlError, cookies_dir, gallery, url, ytdlp};
+use super::{DlError, Platform, Quality, cookies_dir, gallery, url, ytdlp};
 use std::path::Path;
 use std::time::Duration;
 use whatsapp_rust::prelude::*;
 
-/// Até aqui vai como vídeo; acima, como documento (chute a medir no [WA], plano decisão 3).
-pub const MAX_VIDEO: u64 = 64 * 1024 * 1024;
-/// Teto absoluto (o yt-dlp também usa `--max-filesize 100M`).
+/// Até aqui vai como vídeo; acima, como documento (limite do WhatsApp ~100 MB, a medir no [WA]).
+pub const MAX_VIDEO: u64 = 100 * 1024 * 1024;
+/// Teto absoluto das demais plataformas e de documentos recebidos (o yt-dlp usa `--max-filesize 100M`).
 pub const MAX_TOTAL: u64 = 100 * 1024 * 1024;
+/// Teto do YouTube (`--max-filesize 500M`); RAM/timeout a medir no [WA].
+pub const MAX_YT: u64 = 500 * 1024 * 1024;
+
+/// Opção de qualidade (`best|1080|720|480`, sem caixa) no começo do argumento; só vale no YouTube.
+/// Sem opção reconhecida, devolve o padrão (720p) e o texto intacto.
+pub fn parse_opts(arg: &str) -> (Quality, &str) {
+    let arg = arg.trim_start();
+    let end = arg.find(char::is_whitespace).unwrap_or(arg.len());
+    let q = match arg[..end].to_ascii_lowercase().as_str() {
+        "best" => Quality::Best,
+        "1080" => Quality::H(1080),
+        "720" => Quality::H(720),
+        "480" => Quality::H(480),
+        _ => return (Quality::default(), arg),
+    };
+    (q, arg[end..].trim_start())
+}
 
 /// `/baixar`, `/dl` ou `/download` (sem caixa). Some(resto do texto) se for o comando.
 pub fn parse_cmd(text: &str) -> Option<&str> {
@@ -225,6 +242,7 @@ pub async fn handle(
     sent: &crate::wa::Sent,
     arg: &str,
 ) {
+    let (quality, arg) = parse_opts(arg);
     let chat = ctx.info.source.chat.to_string();
     st.dbg("baixar_recebido", &format!("chat {chat}"));
     let fail = |e: DlError| {
@@ -296,23 +314,34 @@ pub async fn handle(
         }
         Err(e) => st.dbg("baixar_erro_reacao", &e.to_string()),
     }
-    let timeout = Duration::from_secs(st.store.dl_timeout_s().unwrap_or(120));
-    let mut got = match ytdlp::fetch(&link, plat, &cookies_dir(), tmp.path(), timeout).await {
-        Ok(g) => g,
-        // Sem vídeo no post (foto/carrossel): tenta o gallery-dl (spec 009).
-        Err(DlError::NotFound) => {
-            return photos(ctx, st, sent, &chat, &link, plat, tmp.path(), timeout).await;
-        }
-        Err(e) => {
-            st.dbg("baixar_erro_ytdlp", &format!("{e:?} plataforma {plat:?}"));
-            st.push_event("download_erro", &chat);
-            return fail(e).await;
-        }
-    };
+    let base = st.store.dl_timeout_s().unwrap_or(120);
+    // YouTube tem teto de 500 MB: 5× o tempo (a medir no [WA]).
+    let yt = plat == Platform::YouTube;
+    let timeout = Duration::from_secs(if yt { base * 5 } else { base });
+    let mut got =
+        match ytdlp::fetch(&link, plat, &cookies_dir(), tmp.path(), timeout, quality).await {
+            Ok(g) => g,
+            // Sem vídeo no post (foto/carrossel): tenta o gallery-dl (spec 009).
+            Err(DlError::NotFound) => {
+                return photos(ctx, st, sent, &chat, &link, plat, tmp.path(), timeout).await;
+            }
+            Err(e) => {
+                st.dbg("baixar_erro_ytdlp", &format!("{e:?} plataforma {plat:?}"));
+                if yt {
+                    st.dbg("baixar_yt_recusa", &format!("{e:?}"));
+                }
+                st.push_event("download_erro", &chat);
+                return fail(e).await;
+            }
+        };
     st.dbg("baixar_ytdlp_ok", &format!("{} bytes", got.size));
     ensure_compatible(st, &mut got, tmp.path()).await;
-    if got.size > MAX_TOTAL {
+    if got.size > if yt { MAX_YT } else { MAX_TOTAL } {
         return fail(DlError::TooBig).await;
+    }
+    if yt {
+        let h = probe_video(&got.path).await.map(|(_, h, _)| h);
+        st.dbg("baixar_yt_ok", &format!("{} bytes, altura {h:?}", got.size));
     }
     send(ctx, st, sent, &chat, &got, tmp.path(), false).await;
     // `tmp` cai aqui e apaga o diretório (RF12), em qualquer caminho acima.
@@ -857,6 +886,21 @@ mod tests {
         assert!(!needs_transcode(
             "codec_name=h264\ncodec_type=video\npix_fmt=yuv420p\n"
         ));
+    }
+
+    #[test]
+    fn parse_opts_cases() {
+        let l = "https://youtu.be/x";
+        assert_eq!(parse_opts(&format!("best {l}")), (Quality::Best, l));
+        assert_eq!(parse_opts(&format!("1080 {l}")), (Quality::H(1080), l));
+        assert_eq!(parse_opts(&format!("720 {l}")), (Quality::H(720), l));
+        assert_eq!(parse_opts(&format!("BEST {l}")), (Quality::Best, l));
+        assert_eq!(parse_opts("480"), (Quality::H(480), ""));
+        assert_eq!(parse_opts(l), (Quality::default(), l));
+        let s = format!("4k {l}");
+        assert_eq!(parse_opts(&s), (Quality::default(), s.as_str()));
+        let s = format!("{l} 480");
+        assert_eq!(parse_opts(&s), (Quality::default(), s.as_str()));
     }
 
     #[test]

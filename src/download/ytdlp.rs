@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::{DlError, Platform, cookies};
+use super::{DlError, Platform, Quality, cookies};
 
 static YTDLP_OK: AtomicBool = AtomicBool::new(false);
 
@@ -22,11 +22,28 @@ pub struct Fetched {
 }
 
 /// Argumentos do yt-dlp. A URL vem sempre depois de `--` (nunca vira opção).
-pub fn build_args(url: &str, out_dir: &Path, cookies: Option<&Path>) -> Vec<String> {
+pub fn build_args(
+    url: &str,
+    out_dir: &Path,
+    cookies: Option<&Path>,
+    plat: Platform,
+    q: Quality,
+) -> Vec<String> {
+    let yt = plat == Platform::YouTube;
+    let fmt = match (yt, q) {
+        // `best`: sem filtro de altura; o `-S` ordena e o --max-filesize faz o yt-dlp descer até caber.
+        (true, Quality::Best) => {
+            "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*+ba/b".to_string()
+        }
+        (true, Quality::H(n)) => format!(
+            "bv*[height<={n}][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<={n}]+ba/b[height<={n}]/b"
+        ),
+        // H.264+AAC preferidos (o único que o WhatsApp/celular toca sempre); sem eles, handle.rs recodifica
+        _ => "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1]/bv*+ba[acodec^=mp4a]/b[acodec^=mp4a]/bv*+ba/b".to_string(),
+    };
     let mut a: Vec<String> = [
         "-f",
-        // H.264+AAC preferidos (o único que o WhatsApp/celular toca sempre); sem eles, handle.rs recodifica
-        "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1]/bv*+ba[acodec^=mp4a]/b[acodec^=mp4a]/bv*+ba/b",
+        &fmt,
         "--no-cache-dir",
         "--merge-output-format",
         "mp4",
@@ -34,7 +51,7 @@ pub fn build_args(url: &str, out_dir: &Path, cookies: Option<&Path>) -> Vec<Stri
         "--playlist-items",
         "1",
         "--max-filesize",
-        "100M",
+        if yt { "500M" } else { "100M" },
         "--no-progress",
         "--quiet",
         "--no-warnings",
@@ -43,6 +60,10 @@ pub fn build_args(url: &str, out_dir: &Path, cookies: Option<&Path>) -> Vec<Stri
     .map(String::from)
     .into();
     a.push(format!("{}/v.%(ext)s", out_dir.display()));
+    if yt && q == Quality::Best {
+        a.push("-S".into());
+        a.push("res,vcodec:h264".into());
+    }
     if let Some(c) = cookies {
         a.push("--cookies".into());
         a.push(c.display().to_string());
@@ -58,7 +79,16 @@ pub fn classify(stderr: &str) -> DlError {
     let has = |ks: &[&str]| ks.iter().any(|k| s.contains(k));
     if has(&["larger than max-filesize", "file is larger"]) {
         DlError::TooBig
-    } else if has(&["login", "registered users", "rate-limit for accessing"]) {
+    } else if has(&["is live", "live event", "premiere", "will begin"]) {
+        DlError::Live
+    } else if has(&[
+        "login",
+        "sign in",
+        "confirm your age",
+        "not a bot",
+        "registered users",
+        "rate-limit for accessing",
+    ]) {
         DlError::LoginRequired
     } else if has(&["429", "too many requests"]) {
         DlError::Other
@@ -87,8 +117,9 @@ pub async fn fetch(
     cookies_dir: &Path,
     tmp: &Path,
     timeout: Duration,
+    q: Quality,
 ) -> Result<Fetched, DlError> {
-    fetch_with(&bin(), url, plat, cookies_dir, tmp, timeout).await
+    fetch_with(&bin(), url, plat, cookies_dir, tmp, timeout, q).await
 }
 
 async fn fetch_with(
@@ -98,8 +129,9 @@ async fn fetch_with(
     cookies_dir: &Path,
     tmp: &Path,
     timeout: Duration,
+    q: Quality,
 ) -> Result<Fetched, DlError> {
-    let res = run(bin, url, plat, cookies_dir, tmp, timeout).await;
+    let res = run(bin, url, plat, cookies_dir, tmp, timeout, q).await;
     match &res {
         Ok(f) => tracing::info!(plat = plat.name(), bytes = f.size, "download ok"),
         Err(_) => tracing::warn!(plat = plat.name(), "download falhou"),
@@ -114,6 +146,7 @@ async fn run(
     cookies_dir: &Path,
     tmp: &Path,
     timeout: Duration,
+    q: Quality,
 ) -> Result<Fetched, DlError> {
     // Cópia 0600 em tmp: o yt-dlp pode reescrever o arquivo de cookies.
     let copy = match std::fs::read(cookies::path(cookies_dir, plat)) {
@@ -132,7 +165,7 @@ async fn run(
         }
         Err(_) => None,
     };
-    let args = build_args(url, tmp, copy.as_deref());
+    let args = build_args(url, tmp, copy.as_deref(), plat, q);
     let run = Command::new(bin)
         .args(&args)
         .stdin(Stdio::null())
@@ -237,15 +270,78 @@ mod tests {
 
     #[test]
     fn args_put_url_after_separator() {
-        let a = build_args("https://x/y", Path::new("/t"), None);
+        let a = build_args(
+            "https://x/y",
+            Path::new("/t"),
+            None,
+            Platform::TikTok,
+            Quality::default(),
+        );
         assert_eq!(a[a.len() - 2], "--");
         assert_eq!(a[a.len() - 1], "https://x/y");
         assert!(!a.contains(&"--cookies".to_string()));
-        let a = build_args("u", Path::new("/t"), Some(Path::new("/c.txt")));
+        let a = build_args(
+            "u",
+            Path::new("/t"),
+            Some(Path::new("/c.txt")),
+            Platform::TikTok,
+            Quality::default(),
+        );
         let i = a.iter().position(|x| x == "--cookies").unwrap();
         assert_eq!(a[i + 1], "/c.txt");
         assert!(i < a.iter().position(|x| x == "--").unwrap());
         assert!(a.contains(&"/t/v.%(ext)s".to_string()));
+    }
+
+    fn fmt_of(plat: Platform, q: Quality) -> (String, Vec<String>) {
+        let a = build_args("u", Path::new("/t"), None, plat, q);
+        let i = a.iter().position(|x| x == "-f").unwrap();
+        (a[i + 1].clone(), a)
+    }
+
+    #[test]
+    fn youtube_qualidade() {
+        for n in [480, 720, 1080] {
+            let (f, a) = fmt_of(Platform::YouTube, Quality::H(n));
+            assert!(f.contains(&format!("height<={n}")), "{f}");
+            assert!(a.contains(&"--no-playlist".to_string()));
+            assert!(a.contains(&"500M".to_string()));
+            assert!(!a.contains(&"-S".to_string()));
+        }
+        let (f, a) = fmt_of(Platform::YouTube, Quality::Best);
+        assert!(!f.contains("height"));
+        let i = a.iter().position(|x| x == "-S").unwrap();
+        assert_eq!(a[i + 1], "res,vcodec:h264");
+        assert_eq!(a[a.len() - 2], "--");
+        // fora do YouTube a opção é ignorada e o teto segue 100M
+        let (f1, a1) = fmt_of(Platform::TikTok, Quality::H(480));
+        let (f2, _) = fmt_of(Platform::TikTok, Quality::Best);
+        assert_eq!(f1, f2);
+        assert!(!f1.contains("height") && a1.contains(&"100M".to_string()));
+    }
+
+    #[test]
+    fn classifica_youtube() {
+        use DlError::*;
+        assert_eq!(
+            classify(
+                "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate"
+            ),
+            LoginRequired
+        );
+        assert_eq!(
+            classify("ERROR: [youtube] x: Sign in to confirm you're not a bot"),
+            LoginRequired
+        );
+        assert_eq!(
+            classify("ERROR: [youtube] x: This live event will begin in 2 hours"),
+            Live
+        );
+        assert_eq!(
+            classify("ERROR: [youtube] x: Premiere will begin shortly"),
+            Live
+        );
+        assert_eq!(classify("ERROR: [youtube] x: Video unavailable"), NotFound);
     }
 
     #[test]
@@ -314,6 +410,7 @@ out=$(printf %s "$o" | sed 's/%(ext)s/mp4/'); echo data > "$out""#;
             ck.path(),
             tmp.path(),
             d,
+            Quality::default(),
         )
         .await;
         (r, t.elapsed())
@@ -351,6 +448,7 @@ out=$(printf %s "$o" | sed 's/%(ext)s/mp4/'); echo data > "$out""#;
             t.path(),
             t.path(),
             d,
+            Quality::default(),
         )
         .await;
         assert_eq!(r.err(), Some(DlError::Missing));

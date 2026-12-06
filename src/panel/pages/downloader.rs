@@ -1,6 +1,6 @@
 use crate::panel::*;
 
-pub(crate) const PLATS: [(Platform, &str, &str); 2] = [
+pub(crate) const PLATS: [(Platform, &str, &str); 3] = [
     (
         Platform::TikTok,
         "TikTok",
@@ -10,6 +10,11 @@ pub(crate) const PLATS: [(Platform, &str, &str); 2] = [
         Platform::Instagram,
         "Instagram",
         "https://www.instagram.com/reel/CDUMkliABpa/",
+    ),
+    (
+        Platform::YouTube,
+        "YouTube",
+        "https://www.youtube.com/watch?v=...",
     ),
 ];
 
@@ -175,6 +180,7 @@ pub(crate) async fn dl_test(State(st): S, Path(name): Path<String>) -> Response 
             &cookies_dir(),
             tmp.path(),
             std::time::Duration::from_secs(60),
+            crate::download::Quality::default(),
         )
         .await
         .is_ok(),

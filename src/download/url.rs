@@ -34,6 +34,8 @@ pub fn validate(text: &str) -> Result<(Platform, String), DlError> {
         Platform::Instagram
     } else if is("facebook.com") || is("fb.com") || is("fb.watch") {
         Platform::Facebook
+    } else if is("youtube.com") || is("youtu.be") {
+        Platform::YouTube
     } else {
         return Err(DlError::BadHost);
     };
@@ -71,6 +73,26 @@ mod tests {
             "https://fb.watch/abc/",
         ] {
             assert!(matches!(plat(u), Ok(Platform::Facebook)), "{u}");
+        }
+    }
+
+    #[test]
+    fn youtube() {
+        for u in [
+            "https://www.youtube.com/watch?v=abc",
+            "https://youtu.be/abc",
+            "https://www.youtube.com/shorts/abc",
+            "https://music.youtube.com/watch?v=abc",
+            "https://m.youtube.com/watch?v=abc",
+        ] {
+            assert!(matches!(plat(u), Ok(Platform::YouTube)), "{u}");
+        }
+        for u in [
+            "https://youtube.com.evil.io/x",
+            "https://notyoutube.com/x",
+            "https://youtu.be@evil.com/x",
+        ] {
+            assert!(matches!(plat(u), Err(DlError::BadHost)), "{u}");
         }
     }
 

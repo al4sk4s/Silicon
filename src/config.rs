@@ -227,8 +227,8 @@ impl Store {
 
     fn cookies_key(plat: &str) -> Result<String> {
         match plat {
-            "tiktok" | "instagram" => Ok(format!("cookies_status_{plat}")),
-            _ => Err("plataforma deve ser tiktok ou instagram".into()),
+            "tiktok" | "instagram" | "youtube" => Ok(format!("cookies_status_{plat}")),
+            _ => Err("plataforma deve ser tiktok, instagram ou youtube".into()),
         }
     }
 
@@ -703,8 +703,9 @@ mod tests {
             Some("ok|123")
         );
         assert_eq!(s.cookies_status("instagram").unwrap(), None);
-        assert!(s.cookies_status("youtube").is_err());
-        assert!(s.set_cookies_status("youtube", "ok").is_err());
+        assert_eq!(s.cookies_status("youtube").unwrap(), None);
+        s.set_cookies_status("youtube", "ok").unwrap();
+        assert!(s.cookies_status("facebook").is_err());
     }
 
     #[test]

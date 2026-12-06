@@ -1,4 +1,4 @@
-//! Spec 004/009: `/baixar` (TikTok, Instagram e Facebook via yt-dlp e gallery-dl externos).
+//! Spec 004/009: `/baixar` (TikTok, Instagram, Facebook e YouTube via yt-dlp e gallery-dl externos).
 pub mod cookies;
 pub mod gallery;
 pub mod handle;
@@ -16,6 +16,7 @@ pub enum Platform {
     TikTok,
     Instagram,
     Facebook,
+    YouTube,
 }
 
 impl Platform {
@@ -25,7 +26,21 @@ impl Platform {
             Platform::TikTok => "tiktok",
             Platform::Instagram => "instagram",
             Platform::Facebook => "facebook",
+            Platform::YouTube => "youtube",
         }
+    }
+}
+
+/// Qualidade pedida no `/baixar` (só vale no YouTube): altura máxima ou a maior que couber no teto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Best,
+    H(u32),
+}
+
+impl Default for Quality {
+    fn default() -> Self {
+        Quality::H(720)
     }
 }
 
@@ -38,16 +53,17 @@ pub enum DlError {
     Timeout,
     Missing,
     TooBig,
+    Live,
     Busy,
     Other,
 }
 
 const BAD_HOST: &[&str] = &[
-    "Só aceito links de TikTok, Instagram e Facebook.",
-    "Esse link eu não pego, só TikTok, Instagram e Facebook.",
-    "Link estranho: aqui só vai TikTok, Instagram ou Facebook.",
-    "Não reconheci esse link, manda de TikTok, Instagram ou Facebook.",
-    "Desse site eu não baixo, só TikTok, Instagram e Facebook.",
+    "Só aceito links de TikTok, Instagram, Facebook e YouTube.",
+    "Esse link eu não pego, só TikTok, Instagram, Facebook e YouTube.",
+    "Link estranho: aqui só vai TikTok, Instagram, Facebook ou YouTube.",
+    "Não reconheci esse link, manda de TikTok, Instagram, Facebook ou YouTube.",
+    "Desse site eu não baixo, só TikTok, Instagram, Facebook e YouTube.",
 ];
 const NO_URL: &[&str] = &[
     "Uso: /baixar <link> (ou responda uma mensagem com o link).",
@@ -68,6 +84,7 @@ impl DlError {
             DlError::Timeout => "Demorou demais, desisti.",
             DlError::Missing => "Ferramenta de download ausente.",
             DlError::TooBig => "Vídeo grande demais.",
+            DlError::Live => "Não baixo transmissão ao vivo.",
             DlError::Busy => "Já estou baixando outro, tente de novo daqui a pouco.",
             DlError::Other => "Não consegui baixar esse vídeo.",
         }
