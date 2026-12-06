@@ -13,7 +13,10 @@ const CATS: [(&str, &str, &[&str]); 4] = [
             "sticker_publisher",
             "sticker_sound",
             "sticker_sound_max_s",
+            "sticker_sound_max_kb",
             "video_sticker_mode",
+            "sticker_framing",
+            "sticker_priority",
         ],
     ),
     (
@@ -63,12 +66,18 @@ fn current_fields(st: &AppState) -> HashMap<String, String> {
     }
     put(
         "sticker_sound_max_s",
-        s.sticker_sound_max_s().unwrap_or(10).to_string(),
+        s.sticker_sound_max_s().unwrap_or(30).to_string(),
+    );
+    put(
+        "sticker_sound_max_kb",
+        s.sticker_sound_max_kb().unwrap_or(900).to_string(),
     );
     put(
         "video_sticker_mode",
         s.video_sticker_mode().unwrap_or_default(),
     );
+    put("sticker_framing", s.sticker_framing().unwrap_or_default());
+    put("sticker_priority", s.sticker_priority().unwrap_or_default());
     put("dedupe_min", s.dedupe_min().unwrap_or(30).to_string());
     put("alertas_hora", s.alertas_hora().unwrap_or(10).to_string());
     put("retencao_dias", s.retencao_dias().unwrap_or(7).to_string());
@@ -145,7 +154,7 @@ pub(crate) fn settings_page(st: &AppState, cat: &str, msg: &str) -> String {
             (
                 "Limites e aparência das figurinhas.",
                 format!(
-                    "<div class=\"form-grid\">{}{}{}{}</div>{}{}",
+                    "<div class=\"form-grid\">{}{}{}{}{}</div>{}{}{}{}",
                     field(
                         "Figurinhas por minuto (1–30)",
                         "sticker_per_min",
@@ -158,15 +167,26 @@ pub(crate) fn settings_page(st: &AppState, cat: &str, msg: &str) -> String {
                         ""
                     ),
                     field(
-                        "Segundos máximos de som (1–10)",
+                        "Segundos máximos de som (1–60)",
                         "sticker_sound_max_s",
                         &number_input(
                             "sticker_sound_max_s",
-                            &s.sticker_sound_max_s().unwrap_or(10).to_string(),
+                            &s.sticker_sound_max_s().unwrap_or(30).to_string(),
                             "1",
-                            "10"
+                            "60"
                         ),
                         ""
+                    ),
+                    field(
+                        "Teto da figurinha com som (KB, 300–1500)",
+                        "sticker_sound_max_kb",
+                        &number_input(
+                            "sticker_sound_max_kb",
+                            &s.sticker_sound_max_kb().unwrap_or(900).to_string(),
+                            "300",
+                            "1500"
+                        ),
+                        "Acima de uns 950 KB o WhatsApp pode entregar sem som: suba aos poucos e teste."
                     ),
                     field(
                         "Nome do pacote (até 64)",
@@ -200,12 +220,42 @@ pub(crate) fn settings_page(st: &AppState, cat: &str, msg: &str) -> String {
                             "video_sticker_mode",
                             &[
                                 (
-                                    "silicon",
-                                    "silicon: 512 nítido, até 15–20 fps, mais pesado de converter"
+                                    "qualidade",
+                                    "qualidade: encoder novo, mais nítido, som até 60 s"
                                 ),
+                                ("silicon", "silicon: o antigo (512 nítido, 10 s, 500 KB)"),
                                 ("malvin", "malvin: mais leve"),
                             ],
                             &mode,
+                            "",
+                        ),
+                        "Só o modo qualidade usa as opções de som longo, enquadramento e prioridade.",
+                    ),
+                    field(
+                        "Enquadramento",
+                        "sticker_framing",
+                        &select(
+                            "sticker_framing",
+                            &[
+                                ("esticar", "esticar: preenche o quadrado (distorce)"),
+                                ("cortar", "cortar: preenche sem distorcer (corta as bordas)"),
+                                ("inteiro", "inteiro: sem cortar (bordas transparentes)"),
+                            ],
+                            &s.sticker_framing().unwrap_or_default(),
+                            "",
+                        ),
+                        "",
+                    ),
+                    field(
+                        "Prioridade quando não cabe",
+                        "sticker_priority",
+                        &select(
+                            "sticker_priority",
+                            &[
+                                ("nitidez", "nitidez: perde fps antes de resolução"),
+                                ("fluidez", "fluidez: perde resolução antes de fps"),
+                            ],
+                            &s.sticker_priority().unwrap_or_default(),
                             "",
                         ),
                         "",
@@ -364,12 +414,12 @@ fn apply_settings(st: &AppState, f: &HashMap<String, String>, cat: &str) -> Resp
     };
     // ausente = mantém o valor atual (formulários antigos); presente e inválido = 400 sem gravar
     let sound_max = match f.get("sticker_sound_max_s") {
-        None => st.store.sticker_sound_max_s().unwrap_or(10),
+        None => st.store.sticker_sound_max_s().unwrap_or(30),
         Some(v) => match v
             .trim()
             .parse::<u32>()
             .ok()
-            .filter(|n| (1..=10).contains(n))
+            .filter(|n| (1..=60).contains(n))
         {
             Some(n) => n,
             None => {
@@ -378,13 +428,52 @@ fn apply_settings(st: &AppState, f: &HashMap<String, String>, cat: &str) -> Resp
                     Html(settings_page(
                         st,
                         cat,
-                        "Segundos de som deve ser um inteiro de 1 a 10.",
+                        "Segundos de som deve ser um inteiro de 1 a 60.",
                     )),
                 )
                     .into_response();
             }
         },
     };
+    let sound_kb = match f.get("sticker_sound_max_kb") {
+        None => st.store.sticker_sound_max_kb().unwrap_or(900),
+        Some(v) => match v
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (300..=1500).contains(n))
+        {
+            Some(n) => n,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Html(settings_page(
+                        st,
+                        cat,
+                        "Teto com som deve ser um inteiro de 300 a 1500 KB.",
+                    )),
+                )
+                    .into_response();
+            }
+        },
+    };
+    // selects: ausente mantém; valor fora da lista = 400 sem gravar nada
+    for (k, ok) in [
+        (
+            "video_sticker_mode",
+            &["qualidade", "silicon", "malvin"][..],
+        ),
+        ("sticker_framing", &["esticar", "cortar", "inteiro"][..]),
+        ("sticker_priority", &["nitidez", "fluidez"][..]),
+    ] {
+        if f.get(k).is_some_and(|v| !ok.contains(&v.trim())) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Html(settings_page(st, cat, &format!("Valor inválido em {k}."))),
+            )
+                .into_response();
+        }
+    }
     let sound_on = f.contains_key("sticker_sound");
     let owner = f.get("owner_jid").map_or("", |s| s.trim());
     let field = |k: &str| f.get(k).map_or("", |s| s.trim()).to_string();
@@ -439,8 +528,17 @@ fn apply_settings(st: &AppState, f: &HashMap<String, String>, cat: &str) -> Resp
         .and_then(|_| st.store.set_sticker_per_min(per_min))
         .and_then(|_| st.store.set_sticker_sound(sound_on))
         .and_then(|_| st.store.set_sticker_sound_max_s(sound_max))
+        .and_then(|_| st.store.set_sticker_sound_max_kb(sound_kb))
         .and_then(|_| match f.get("video_sticker_mode") {
             Some(m) => st.store.set_video_sticker_mode(m.trim()),
+            None => Ok(()),
+        })
+        .and_then(|_| match f.get("sticker_framing") {
+            Some(m) => st.store.set_sticker_framing(m.trim()),
+            None => Ok(()),
+        })
+        .and_then(|_| match f.get("sticker_priority") {
+            Some(m) => st.store.set_sticker_priority(m.trim()),
             None => Ok(()),
         })
         .and_then(|_| st.store.set("delay_min_ms", &min.to_string()))

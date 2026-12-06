@@ -1,6 +1,6 @@
 # Spec 016 — Figurinhas bonitas e mais longas (qualidade, duração, iOS)
 
-Status: **aprovada pelo dono em 2026-12-06** (decisões abaixo) · Depende de: 004 (animadas), 005 (som), 014 (bug som 9–11 s)
+Status: **implementada (código) em 2026-12-06; faltam os testes [WA] (T15–T19)** · aprovada pelo dono (decisões abaixo) · Depende de: 004 (animadas), 005 (som), 014 (bug som 9–11 s)
 Origem: comparação com o bot `coelhobugado/whatsapp-figurinhas-com-som` (2026-12-06) + queixa do dono: "figurinhas muito feias" e amigo no iPhone sem áudio.
 **Fora do escopo (decisão do dono): escolha de trecho (`/s 0:42-1:05`).** Fica para outra spec.
 
@@ -96,3 +96,9 @@ Origem: comparação com o bot `coelhobugado/whatsapp-figurinhas-com-som` (2026-
 4. **Painel**: RF7.
 5. **iOS**: RF9 com o amigo.
 6. **Fechar**: `src/help.rs` (CMDS/NOVIDADES), commit, push, `/updatedc`.
+
+## Como ficou (implementação)
+- Escada `qualidade` calibrada na bancada (3 clips reais): estimativa por amostra = (encode de 3 s − de 1 s)/2 por segundo × duração × 1,10; o encode de 1 s sozinho superestimava 4–5× (quadro-chave). Real/estimado 0,7–1,1.
+- Se nem o último degrau cabe, encurta a duração (60→30→10, o som acompanha) em vez de falhar. `Rung.secs` = duração usada.
+- Clip de muito movimento (1080p vertical) cai nos degraus de baixo (160–192 px) mesmo com 900 KB: é o limite do WebP, não da escada.
+- Migração `migr_016` (silicon→qualidade, `10`→`30`) roda uma vez.

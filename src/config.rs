@@ -71,7 +71,24 @@ impl Store {
             tx.execute_batch("PRAGMA user_version = 2")?;
             tx.commit()?;
         }
-        Ok(Store(Mutex::new(conn)))
+        let s = Store(Mutex::new(conn));
+        s.migr_016()?;
+        Ok(s)
+    }
+
+    /// Spec 016, uma vez: o modo `silicon`/ausente passa a `qualidade` (o novo padrão; `malvin` é
+    /// escolha explícita e fica) e o som de 10 s (antigo padrão gravado pelo painel) passa a 30 s.
+    fn migr_016(&self) -> Result<()> {
+        if self.get("migr_016")?.is_some() {
+            return Ok(());
+        }
+        if self.get("video_sticker_mode")?.as_deref() == Some("silicon") {
+            self.set("video_sticker_mode", "qualidade")?;
+        }
+        if self.get("sticker_sound_max_s")?.as_deref() == Some("10") {
+            self.set("sticker_sound_max_s", "30")?;
+        }
+        self.set("migr_016", "1")
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -184,20 +201,69 @@ impl Store {
         self.set("sticker_sound", if on { "1" } else { "0" })
     }
 
-    // fora de 1..=10 ou lixo no banco cai no padrão 10
+    // fora de 1..=60 ou lixo no banco cai no padrão 30 (spec 016)
     pub fn sticker_sound_max_s(&self) -> Result<u32> {
         Ok(self
             .get("sticker_sound_max_s")?
             .and_then(|v| v.parse().ok())
-            .filter(|n| (1..=10).contains(n))
-            .unwrap_or(10))
+            .filter(|n| (1..=60).contains(n))
+            .unwrap_or(30))
     }
 
     pub fn set_sticker_sound_max_s(&self, n: u32) -> Result<()> {
-        if !(1..=10).contains(&n) {
-            return Err("duração máxima do som deve estar entre 1 e 10 segundos".into());
+        if !(1..=60).contains(&n) {
+            return Err("duração máxima do som deve estar entre 1 e 60 segundos".into());
         }
         self.set("sticker_sound_max_s", &n.to_string())
+    }
+
+    // teto do WebP quando a figurinha leva som; fora de 300..=1500 ou lixo cai em 900
+    pub fn sticker_sound_max_kb(&self) -> Result<u32> {
+        Ok(self
+            .get("sticker_sound_max_kb")?
+            .and_then(|v| v.parse().ok())
+            .filter(|n| (300..=1500).contains(n))
+            .unwrap_or(900))
+    }
+
+    pub fn set_sticker_sound_max_kb(&self, n: u32) -> Result<()> {
+        if !(300..=1500).contains(&n) {
+            return Err("teto com som deve estar entre 300 e 1500 KB".into());
+        }
+        self.set("sticker_sound_max_kb", &n.to_string())
+    }
+
+    /// Enquadramento do vídeo: "esticar" (padrão), "cortar" ou "inteiro". Lixo cai em "esticar".
+    pub fn sticker_framing(&self) -> Result<String> {
+        self.choice("sticker_framing", &["esticar", "cortar", "inteiro"])
+    }
+
+    pub fn set_sticker_framing(&self, v: &str) -> Result<()> {
+        self.set_choice("sticker_framing", &["esticar", "cortar", "inteiro"], v)
+    }
+
+    /// Prioridade da escada: "nitidez" (padrão) ou "fluidez". Lixo cai em "nitidez".
+    pub fn sticker_priority(&self) -> Result<String> {
+        self.choice("sticker_priority", &["nitidez", "fluidez"])
+    }
+
+    pub fn set_sticker_priority(&self, v: &str) -> Result<()> {
+        self.set_choice("sticker_priority", &["nitidez", "fluidez"], v)
+    }
+
+    // valor gravado se estiver na lista; senão o primeiro (o padrão)
+    fn choice(&self, key: &str, ok: &[&str]) -> Result<String> {
+        Ok(self
+            .get(key)?
+            .filter(|v| ok.contains(&v.as_str()))
+            .unwrap_or_else(|| ok[0].into()))
+    }
+
+    fn set_choice(&self, key: &str, ok: &[&str], v: &str) -> Result<()> {
+        if !ok.contains(&v) {
+            return Err(format!("{key} deve ser {}", ok.join(", ")).into());
+        }
+        self.set(key, v)
     }
 
     // fora de 1..=10 ou lixo no banco cai no padrão 2
@@ -268,19 +334,13 @@ impl Store {
         self.set("sticker_publisher", publisher)
     }
 
-    /// Modo de conversão do vídeo (spec 004): "silicon" (padrão) ou "malvin". Lixo cai em "silicon".
+    /// Modo de conversão do vídeo: "qualidade" (padrão, spec 016), "silicon" ou "malvin". Lixo cai em "qualidade".
     pub fn video_sticker_mode(&self) -> Result<String> {
-        Ok(self
-            .get("video_sticker_mode")?
-            .filter(|v| v == "malvin")
-            .unwrap_or_else(|| "silicon".into()))
+        self.choice("video_sticker_mode", &["qualidade", "silicon", "malvin"])
     }
 
     pub fn set_video_sticker_mode(&self, m: &str) -> Result<()> {
-        if m != "silicon" && m != "malvin" {
-            return Err("modo de vídeo deve ser silicon ou malvin".into());
-        }
-        self.set("video_sticker_mode", m)
+        self.set_choice("video_sticker_mode", &["qualidade", "silicon", "malvin"], m)
     }
 
     pub fn bind(&self) -> Result<String> {
@@ -530,10 +590,29 @@ mod tests {
     fn sticker_settings() {
         let s = Store::memory().unwrap();
         assert_eq!(s.sticker_per_min().unwrap(), 3);
-        assert_eq!(s.video_sticker_mode().unwrap(), "silicon");
+        assert_eq!(s.video_sticker_mode().unwrap(), "qualidade");
         s.set_video_sticker_mode("malvin").unwrap();
         assert_eq!(s.video_sticker_mode().unwrap(), "malvin");
+        s.set_video_sticker_mode("silicon").unwrap();
+        assert_eq!(s.video_sticker_mode().unwrap(), "silicon");
         assert!(s.set_video_sticker_mode("x").is_err());
+        s.set("video_sticker_mode", "lixo").unwrap();
+        assert_eq!(s.video_sticker_mode().unwrap(), "qualidade");
+        assert_eq!(s.sticker_framing().unwrap(), "esticar");
+        s.set_sticker_framing("cortar").unwrap();
+        assert_eq!(s.sticker_framing().unwrap(), "cortar");
+        assert!(s.set_sticker_framing("x").is_err());
+        assert_eq!(s.sticker_priority().unwrap(), "nitidez");
+        s.set_sticker_priority("fluidez").unwrap();
+        assert_eq!(s.sticker_priority().unwrap(), "fluidez");
+        assert!(s.set_sticker_priority("x").is_err());
+        assert_eq!(s.sticker_sound_max_kb().unwrap(), 900);
+        s.set_sticker_sound_max_kb(1500).unwrap();
+        assert_eq!(s.sticker_sound_max_kb().unwrap(), 1500);
+        assert!(s.set_sticker_sound_max_kb(299).is_err());
+        assert!(s.set_sticker_sound_max_kb(1501).is_err());
+        s.set("sticker_sound_max_kb", "99999").unwrap();
+        assert_eq!(s.sticker_sound_max_kb().unwrap(), 900);
         s.set_sticker_per_min(30).unwrap();
         assert_eq!(s.sticker_per_min().unwrap(), 30);
         assert!(s.set_sticker_per_min(0).is_err());
@@ -549,7 +628,7 @@ mod tests {
     fn sticker_sound_settings() {
         let s = Store::memory().unwrap();
         assert!(s.sticker_sound().unwrap());
-        assert_eq!(s.sticker_sound_max_s().unwrap(), 10);
+        assert_eq!(s.sticker_sound_max_s().unwrap(), 30);
         s.set_sticker_sound(false).unwrap();
         assert!(!s.sticker_sound().unwrap());
         s.set_sticker_sound(true).unwrap();
@@ -557,10 +636,49 @@ mod tests {
         s.set_sticker_sound_max_s(1).unwrap();
         assert_eq!(s.sticker_sound_max_s().unwrap(), 1);
         assert!(s.set_sticker_sound_max_s(0).is_err());
-        assert!(s.set_sticker_sound_max_s(11).is_err());
+        s.set_sticker_sound_max_s(60).unwrap();
+        assert!(s.set_sticker_sound_max_s(61).is_err());
+        s.set_sticker_sound_max_s(1).unwrap();
         assert_eq!(s.sticker_sound_max_s().unwrap(), 1);
         s.set("sticker_sound_max_s", "99").unwrap();
+        assert_eq!(s.sticker_sound_max_s().unwrap(), 30);
+    }
+
+    #[test]
+    fn migr_016_uma_vez() {
+        let path = std::env::temp_dir().join(format!("silicon-m016-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = Store::open(&path).unwrap();
+        // simula o banco antigo: sem marcador, modo silicon, som 10
+        s.set("video_sticker_mode", "silicon").unwrap();
+        s.set("sticker_sound_max_s", "10").unwrap();
+        s.conn()
+            .execute("DELETE FROM settings WHERE key = 'migr_016'", [])
+            .unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            s.get("video_sticker_mode").unwrap().as_deref(),
+            Some("qualidade")
+        );
+        assert_eq!(s.sticker_sound_max_s().unwrap(), 30);
+        // escolha posterior do dono sobrevive: roda só 1×
+        s.set("video_sticker_mode", "silicon").unwrap();
+        s.set("sticker_sound_max_s", "10").unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.video_sticker_mode().unwrap(), "silicon");
         assert_eq!(s.sticker_sound_max_s().unwrap(), 10);
+        // malvin explícito fica
+        s.set("video_sticker_mode", "malvin").unwrap();
+        s.conn()
+            .execute("DELETE FROM settings WHERE key = 'migr_016'", [])
+            .unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.video_sticker_mode().unwrap(), "malvin");
+        drop(s);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

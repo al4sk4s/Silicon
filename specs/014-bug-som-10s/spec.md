@@ -1,6 +1,6 @@
 # Spec 014 — Bug: figurinha de ~10 s com ícone de som que não toca
 
-Status: **escopo aprovado pelo dono em 2026-12-06 (fase A só diagnóstico; fase B só depois do log); falta aprovar o texto** · Depende de: 005-figurinhas-som, 004-figurinhas-animadas · **Fase B (RF4/RF5/RF6) absorvida pela spec 016** (duração real do Ogg).
+Status: **escopo aprovado pelo dono em 2026-12-06 (fase A só diagnóstico; fase B só depois do log); falta aprovar o texto** · Depende de: 005-figurinhas-som, 004-figurinhas-animadas · **Fase B (RF4/RF5/RF6) absorvida e implementada pela spec 016** (duração real do Ogg; falta só o teste [WA] do caso 9–11 s).
 
 ## Sintoma (relato do dono)
 Às vezes a figurinha animada sai **com o ícone de som**, mas ao tocar o WhatsApp diz que não foi possível reproduzir o áudio (parece corrompido). Notado sobretudo em vídeos de **9 a 11 s**. Não é "sem ícone": o áudio é anexado, só não toca.

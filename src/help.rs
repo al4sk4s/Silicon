@@ -17,7 +17,7 @@ pub const CMDS: &[Cmd] = &[
         alias: &["fig", "figurinha"],
         short: "cria figurinha de imagem, vídeo ou GIF",
         long: "Responda uma imagem, vídeo, GIF ou figurinha com */s*.\n\
-               • Vídeo e GIF viram figurinha animada (até 10 s), com o som original quando tem.\n\
+               • Vídeo e GIF viram figurinha animada: até 10 s, ou até 30 s (teto 60 s no painel) quando tem som original.\n\
                • Também funciona com arquivo enviado como documento (GIF, foto, vídeo).\n\
                • Exemplo: responda uma foto e mande _/s_.\n\
                • Apelidos: /fig, /figurinha.",
@@ -92,7 +92,7 @@ pub const CMDS: &[Cmd] = &[
 
 /// Seção "Novidades" da bio; atualizar a cada spec que lance função visível.
 pub const NOVIDADES: &[&str] = &[
-    "Figurinhas animadas com som",
+    "Figurinhas animadas com som, até 30 s, mais nítidas",
     "Download de vídeos e fotos (TikTok, Instagram, Facebook e YouTube, com qualidade)",
     "Álbum de fotos de uma vez, como no WhatsApp",
     "Reação de emoji enquanto processa",

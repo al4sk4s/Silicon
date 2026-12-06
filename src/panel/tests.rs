@@ -255,13 +255,58 @@ async fn settings_post_saves_sticker_sound() {
         .clone()
         .oneshot(post(
             "/settings",
-            &format!("{base}&sticker_sound_max_s=11"),
+            &format!("{base}&sticker_sound_max_s=61"),
             None,
             Some(&tok),
         ))
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    // 11..=60 agora vale; kb, enquadramento e prioridade novos (spec 016)
+    let r = app
+        .clone()
+        .oneshot(post(
+            "/settings",
+            &format!("{base}&sticker_sound=1&sticker_sound_max_s=45&sticker_sound_max_kb=1200&sticker_framing=cortar&sticker_priority=fluidez&video_sticker_mode=qualidade"),
+            None,
+            Some(&tok),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(st.store.sticker_sound_max_s().unwrap(), 45);
+    assert_eq!(st.store.sticker_sound_max_kb().unwrap(), 1200);
+    assert_eq!(st.store.sticker_framing().unwrap(), "cortar");
+    assert_eq!(st.store.sticker_priority().unwrap(), "fluidez");
+    for ruim in [
+        "sticker_sound_max_kb=299",
+        "sticker_framing=x",
+        "sticker_priority=x",
+        "video_sticker_mode=x",
+    ] {
+        let r = app
+            .clone()
+            .oneshot(post(
+                "/settings",
+                &format!("{base}&sticker_sound=1&sticker_sound_max_s=45&{ruim}"),
+                None,
+                Some(&tok),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{ruim}");
+    }
+    assert_eq!(st.store.sticker_framing().unwrap(), "cortar");
+    // volta ao 6 do resto do teste
+    app.clone()
+        .oneshot(post(
+            "/settings",
+            &format!("{base}&sticker_sound=1&sticker_sound_max_s=6"),
+            None,
+            Some(&tok),
+        ))
+        .await
+        .unwrap();
     assert!(st.store.sticker_sound().unwrap());
     let r = app
         .clone()

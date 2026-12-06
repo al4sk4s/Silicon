@@ -237,20 +237,49 @@ pub fn pick_source(msg: &wa::Message) -> Result<Source, SrcErr> {
 const MAX_IMG: u64 = 10 * 1024 * 1024;
 const MAX_VID: u64 = 32 * 1024 * 1024;
 
-/// Mídia -> WebP. Só memória (imagem por pipe, vídeo por memfd); nada vai a disco nem a log.
-pub async fn make(kind: Kind, bytes: &[u8], malvin: bool) -> Result<Vec<u8>, &'static str> {
+/// Opções do vídeo (spec 016). Com som (`sound` = segundos e KB do painel) vale o teto longo; sem som,
+/// 10 s e 500 KB (limite oficial). `silicon`/`malvin` nunca passam de 10 s.
+fn anim_opts(st: &crate::state::AppState, sound: Option<(u32, u32)>) -> convert::AnimOpts {
+    use convert::{AnimOpts, Framing, Mode, Priority};
+    let s = &st.store;
+    let mode = Mode::parse(&s.video_sticker_mode().unwrap_or_default());
+    let mut o = AnimOpts {
+        framing: Framing::parse(&s.sticker_framing().unwrap_or_default()),
+        priority: Priority::parse(&s.sticker_priority().unwrap_or_default()),
+        ..AnimOpts::base(mode)
+    };
+    if let Some((secs, kb)) = sound.filter(|_| mode == Mode::Qualidade) {
+        o.secs = secs;
+        o.max_bytes = kb as usize * 1000;
+    }
+    o
+}
+
+/// Mídia -> WebP (e o degrau usado, só para vídeo). Só memória (imagem por pipe, vídeo por memfd);
+/// nada vai a disco nem a log.
+pub async fn make(
+    kind: Kind,
+    bytes: &[u8],
+    o: &convert::AnimOpts,
+) -> Result<(Vec<u8>, Option<convert::Rung>), &'static str> {
     use convert::ConvErr;
     let r = match kind {
-        Kind::Image => convert::to_static(bytes).await,
-        Kind::Video => convert::to_animated(bytes, malvin)
-            .await
-            .map(|(b, fps, q)| {
-                tracing::info!(fps, q, bytes = b.len(), "figurinha animada"); // RFA3: sem conteúdo
-                b
-            }),
+        Kind::Image => convert::to_static(bytes).await.map(|b| (b, None)),
+        Kind::Video => convert::to_animated(bytes, o).await.map(|(b, r)| {
+            tracing::info!(
+                w = r.w,
+                fps = r.fps,
+                q = r.q,
+                secs = r.secs,
+                bytes = b.len(),
+                "figurinha animada"
+            ); // RFA3: sem conteúdo
+            (b, Some(r))
+        }),
     };
     r.map_err(|e| match e {
         ConvErr::TooBig => "Mídia pesada demais",
+        ConvErr::Timeout => "Demorou demais para converter, tenta um vídeo menor",
         ConvErr::Unsupported => FORMATO[0],
         ConvErr::NoFfmpeg => "ffmpeg ausente",
     })
@@ -372,9 +401,22 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     } else {
         src.kind
     };
-    let malvin = st.store.video_sticker_mode().is_ok_and(|m| m == "malvin");
+    // Som (spec 005/016): só vídeo com a flag ligada; o teto longo (duração e KB) só vale se a origem tem áudio.
+    let sound_on = matches!(kind, Kind::Video) && st.store.sticker_sound().unwrap_or(true);
+    let src_info = if sound_on {
+        convert::probe_source(&bytes).await
+    } else {
+        None
+    };
+    let long = src_info.as_ref().is_some_and(|i| i.has_audio).then(|| {
+        (
+            st.store.sticker_sound_max_s().unwrap_or(30),
+            st.store.sticker_sound_max_kb().unwrap_or(900),
+        )
+    });
+    let opts = anim_opts(st, long);
     let t1 = std::time::Instant::now();
-    let webp = match make(kind, &bytes, malvin).await {
+    let (webp, rung) = match make(kind, &bytes, &opts).await {
         Ok(w) => w,
         Err(m) => {
             st.push_event("figurinha_erro", &chat);
@@ -391,10 +433,12 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     // Som (spec 005): só vídeo, flag ligada; falha do ffmpeg = sticker mudo + aviso.
     let mut sound = Sound::None;
     let mut audio_failed = false;
-    if matches!(kind, Kind::Video) && st.store.sticker_sound().unwrap_or(true) {
-        let cap = ANIM_SECS.min(st.store.sticker_sound_max_s().unwrap_or(10));
-        // Spec 014 (fase A): só diagnóstico, nada abaixo muda o que é enviado. Só números (P4).
-        let src_info = convert::probe_source(&bytes).await;
+    if sound_on {
+        // O áudio acompanha o vídeo: mesma duração do degrau (≤ teto do painel; modos antigos ≤ 10 s).
+        let cap = rung
+            .map_or(10, |r| r.secs)
+            .min(st.store.sticker_sound_max_s().unwrap_or(30));
+        // Spec 014 (fase A): diagnóstico das durações. Só números (P4).
         match convert::extract_audio(&bytes, cap).await {
             Ok(Some(ogg)) => {
                 let lvl = convert::audio_level(&ogg).await;
@@ -418,10 +462,13 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
                     ),
                 };
                 let nums = format!(
-                    "vídeo {} s; ogg decodificado {} s; container {} s; cap {cap}; declarado {cap}; {} bytes; origem {origem}; faixa {faixa}; {nivel}; webp {} KB, origem {} KB",
+                    "vídeo {} s; ogg decodificado {} s; container {} s; cap {cap}; declarado {}; {} bytes; origem {origem}; faixa {faixa}; {nivel}; webp {} KB, origem {} KB",
                     s1(src_info.as_ref().and_then(|i| i.video_ms)),
                     s1(lvl.map(|l| l.2)),
                     s1(cont),
+                    lvl.map(|l| l.2)
+                        .or(cont)
+                        .map_or(cap, |ms| ms.div_ceil(1000).clamp(1, 60)),
                     ogg.len(),
                     webp.len() / 1024,
                     bytes.len() / 1024
@@ -430,7 +477,10 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
                 if lvl.is_some_and(|l| convert::diverge(cap, l.2)) {
                     st.dbg("som_duracao_diverge", &nums);
                 }
-                sound = Sound::New(ogg, cap);
+                // Spec 016 (fecha a 014, fase B): declara a duração real do Ogg, arredondada para cima.
+                let real_ms = lvl.map(|l| l.2).or(cont);
+                let declared = real_ms.map_or(cap, |ms| ms.div_ceil(1000).clamp(1, 60));
+                sound = Sound::New(ogg, declared);
             }
             Ok(None) => st.dbg(
                 "figurinha_som",
@@ -472,8 +522,6 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
 const NO_SOUND: &str = "Figurinha sem som: não consegui anexar o áudio";
 
 const MAX_STK: u64 = 2 * 1024 * 1024;
-/// A escada de vídeo nunca corta a duração (10 s); o som segue o mesmo teto.
-const ANIM_SECS: u32 = 10;
 
 /// Figurinha citada pelo `/rename`; Err = resposta pronta. Separada de `handle_rename` porque
 /// o `MessageContext` não se monta em teste (exigiria o feature `test-support`, proibido).
@@ -578,7 +626,7 @@ async fn send_webp(
             match up {
                 Ok(u) => {
                     let mut o = whatsapp_rust::media::AudioOptions::default();
-                    o.duration_seconds = Some(secs); // shortcut: teto da rung, não a duração real; ler do ogg se o app mostrar errado
+                    o.duration_seconds = Some(secs); // duração real do Ogg (spec 016)
                     o.ptt = Some(false);
                     whatsapp_rust::media::audio_message(u, o)
                         .audio_message
@@ -764,9 +812,10 @@ mod tests {
     async fn make_leaves_nothing_on_disk() {
         let png = media(&["-frames:v", "1", "-f", "image2pipe", "-c:v", "png"]);
         let mkv = media(&["-c:v", "mpeg4", "-f", "matroska"]);
+        let o = convert::AnimOpts::base(convert::Mode::Qualidade);
         let before = snapshot();
-        assert!(make(Kind::Image, &png, false).await.is_ok());
-        assert!(make(Kind::Video, &mkv, false).await.is_ok());
+        assert!(make(Kind::Image, &png, &o).await.is_ok());
+        assert!(make(Kind::Video, &mkv, &o).await.is_ok());
         assert_eq!(before, snapshot());
     }
 

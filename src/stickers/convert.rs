@@ -12,6 +12,93 @@ pub enum ConvErr {
     Unsupported,
     /// ffmpeg ausente/falha ao subir.
     NoFfmpeg,
+    /// Modo `qualidade`: o ffmpeg estourou o tempo (≠ "não coube": não adianta descer a escada).
+    Timeout,
+}
+
+/// Modo de conversão do vídeo (`video_sticker_mode`); lixo cai em `Qualidade`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Silicon,
+    Malvin,
+    Qualidade,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Mode {
+        match s {
+            "silicon" => Mode::Silicon,
+            "malvin" => Mode::Malvin,
+            _ => Mode::Qualidade,
+        }
+    }
+}
+
+/// Enquadramento (`sticker_framing`); lixo cai em `Esticar`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framing {
+    Esticar,
+    Cortar,
+    Inteiro,
+}
+
+impl Framing {
+    pub fn parse(s: &str) -> Framing {
+        match s {
+            "cortar" => Framing::Cortar,
+            "inteiro" => Framing::Inteiro,
+            _ => Framing::Esticar,
+        }
+    }
+}
+
+/// Prioridade da escada (`sticker_priority`); lixo cai em `Nitidez`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    Nitidez,
+    Fluidez,
+}
+
+impl Priority {
+    pub fn parse(s: &str) -> Priority {
+        if s == "fluidez" {
+            Priority::Fluidez
+        } else {
+            Priority::Nitidez
+        }
+    }
+}
+
+/// O que o pedido de conversão pode usar: modo, enquadramento, teto de bytes e duração (s).
+#[derive(Clone, Copy, Debug)]
+pub struct AnimOpts {
+    pub mode: Mode,
+    pub framing: Framing,
+    pub priority: Priority,
+    pub max_bytes: usize,
+    pub secs: u32,
+}
+
+impl AnimOpts {
+    /// Sem som: 10 s e 500 KB (limite oficial do WhatsApp).
+    pub fn base(mode: Mode) -> AnimOpts {
+        AnimOpts {
+            mode,
+            framing: Framing::Esticar,
+            priority: Priority::Nitidez,
+            max_bytes: ANIM_MAX,
+            secs: 10,
+        }
+    }
+}
+
+/// Degrau escolhido (para o log): largura de trabalho, fps, qualidade e duração (s) do vídeo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rung {
+    pub w: u16,
+    pub fps: u8,
+    pub q: u8,
+    pub secs: u32,
 }
 
 /// Um ffmpeg de vídeo por vez.
@@ -200,7 +287,7 @@ async fn round(
 /// Busca em até 2 rodadas de 3 ffmpeg em paralelo: sonda o topo, o meio e o fim da escada e,
 /// se o topo não coube, refina entre a sonda anterior e a primeira que coube (vale o degrau de
 /// melhor qualidade que coube, igual à descida um a um, só que ~3x mais rápida).
-pub async fn to_animated(bytes: &[u8], malvin: bool) -> Result<(Vec<u8>, u8, u8), ConvErr> {
+async fn to_animated_legacy(bytes: &[u8], malvin: bool) -> Result<(Vec<u8>, u8, u8), ConvErr> {
     let (ladder, filter): (&'static [(u8, u8)], &'static str) = if malvin {
         (&MALVIN_LADDER, MALVIN_FILTER)
     } else {
@@ -261,6 +348,265 @@ pub async fn to_animated(bytes: &[u8], malvin: bool) -> Result<(Vec<u8>, u8, u8)
     Ok((best, fps, q))
 }
 
+// ---- Modo `qualidade` (spec 016) ----
+
+/// (largura de trabalho, fps, q). Medido na bancada (2026-12-06, clips reais de 20–30 s): clip de muito
+/// movimento só cabe nos degraus de baixo; clip calmo para nos de cima. Os 7 primeiros têm q ≥ 40.
+const NITIDEZ: [(u16, u8, u8); 12] = [
+    (512, 15, 80),
+    (512, 12, 75),
+    (512, 10, 70),
+    (512, 8, 65),
+    (448, 8, 60),
+    (384, 8, 55),
+    (320, 6, 50),
+    (256, 6, 40),
+    (224, 6, 30),
+    (192, 6, 20),
+    (192, 5, 15),
+    (160, 4, 10),
+];
+const FLUIDEZ: [(u16, u8, u8); 11] = [
+    (512, 20, 80),
+    (448, 20, 75),
+    (384, 20, 70),
+    (320, 15, 65),
+    (288, 15, 55),
+    (256, 12, 50),
+    (224, 12, 40),
+    (224, 10, 35),
+    (192, 10, 30),
+    (192, 8, 20),
+    (160, 6, 10),
+];
+/// Tempo máximo de um pedido inteiro (conversão); passou, desiste.
+const TOTAL_BUDGET_S: u64 = 300;
+/// Encodes completos por pedido (a estimativa por amostra evita o resto).
+const MAX_FULL: usize = 3;
+
+/// Timeout de um encode completo: 4× a duração, no mínimo 25 s.
+fn full_timeout(secs: u32) -> u64 {
+    (4 * u64::from(secs)).max(25)
+}
+
+/// Bytes estimados de `secs` s a partir de bytes/s medidos nas amostras, com 10 % de margem
+/// (bancada: real/estimado ficou entre 0,7 e 1,16).
+fn estimate(rate_bps: u64, secs: u32) -> u64 {
+    rate_bps * u64::from(secs) * 11 / 10
+}
+
+/// Durações tentadas, da maior para a menor: se nem o último degrau cabe, encurta (o som acompanha).
+fn stages(eff: u32) -> Vec<u32> {
+    let mut v = vec![eff];
+    for s in [eff / 2, 10] {
+        if s >= 10 && s < *v.last().unwrap_or(&0) {
+            v.push(s);
+        }
+    }
+    v
+}
+
+/// Filtro do degrau: enquadra em `w`x`w`, sobe para 512x512 (a tela é sempre 512) e fixa o pixel.
+fn rung_vf(framing: Framing, w: u16) -> String {
+    let up = if w < 512 {
+        ",scale=512:512:flags=lanczos"
+    } else {
+        ""
+    };
+    match framing {
+        Framing::Esticar => format!("scale={w}:{w}:flags=lanczos{up},setsar=1,format=yuv420p"),
+        Framing::Cortar => format!(
+            "scale={w}:{w}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{w}{up},setsar=1,format=yuv420p"
+        ),
+        Framing::Inteiro => format!(
+            "scale={w}:{w}:force_original_aspect_ratio=decrease:flags=lanczos,format=yuva420p,pad={w}:{w}:(ow-iw)/2:(oh-ih)/2:color=black@0{up},setsar=1,format=yuva420p"
+        ),
+    }
+}
+
+/// Um encode WebP animado do intermediário: `ss` = início (s), `t` = duração (s).
+async fn webp_q(
+    path: &str,
+    ss: f64,
+    t: u32,
+    r: (u16, u8, u8),
+    framing: Framing,
+    tmo: u64,
+) -> Result<Vec<u8>, Run> {
+    let args = vec![
+        "-ss".into(),
+        format!("{ss:.2}"),
+        "-i".into(),
+        path.to_string(),
+        "-an".into(),
+        "-t".into(),
+        t.to_string(),
+        "-vf".into(),
+        format!("fps={},{}", r.1, rung_vf(framing, r.0)),
+        "-c:v".into(),
+        "libwebp_anim".into(),
+        "-lossless".into(),
+        "0".into(),
+        "-compression_level".into(),
+        "5".into(),
+        "-q:v".into(),
+        r.2.to_string(),
+        "-loop".into(),
+        "0".into(),
+    ];
+    let out = run(args, None, tmo, "webp").await?;
+    fix_riff(out).ok_or(Run::Fail)
+}
+
+/// bytes/s do degrau. Em 3 janelas (início, meio, fim) encoda 1 s e 3 s: a diferença/2 é o custo
+/// marginal por segundo, sem o quadro-chave inicial (que inflaria 4–5× clips calmos; bancada).
+/// `None` = nenhuma janela rendeu (a estimativa é só uma ajuda; o encode completo decide).
+async fn sample_rate(
+    path: &str,
+    dur: f64,
+    r: (u16, u8, u8),
+    framing: Framing,
+) -> Result<Option<u64>, ConvErr> {
+    let ss = [0.0, dur * 0.45, (dur - 3.5).max(0.0)];
+    let tasks: Vec<_> = ss
+        .into_iter()
+        .flat_map(|ss| [(ss, 1), (ss, 3)])
+        .map(|(ss, t)| {
+            let p = path.to_string();
+            tokio::spawn(async move { webp_q(&p, ss, t, r, framing, 25).await })
+        })
+        .collect();
+    let mut sizes = Vec::new();
+    for t in tasks {
+        match t.await.map_err(|_| ConvErr::NoFfmpeg)? {
+            Err(Run::NoFfmpeg) => return Err(ConvErr::NoFfmpeg),
+            Ok(o) => sizes.push(o.len() as u64),
+            Err(_) => sizes.push(0),
+        }
+    }
+    let rates: Vec<u64> = sizes
+        .chunks(2)
+        .filter_map(|w| match (w[0], w[1]) {
+            (0, _) => None,
+            (b1, b3) if b3 > b1 => Some((b3 - b1) / 2),
+            (b1, _) => Some(b1),
+        })
+        .collect();
+    Ok((!rates.is_empty()).then(|| rates.iter().sum::<u64>() / rates.len() as u64))
+}
+
+/// Vídeo/GIF -> WebP animado 512x512 pelo modo `qualidade`: decodifica 1× para um intermediário
+/// (x264 crf10, ≤512 px, ≤20 fps) e, por degrau, mede 3 janelas de 1 s para estimar o tamanho,
+/// gastando no máximo `MAX_FULL` encodes completos.
+async fn to_animated_q(bytes: &[u8], o: &AnimOpts) -> Result<(Vec<u8>, Rung), ConvErr> {
+    let _g = SEM.acquire().await.map_err(|_| ConvErr::NoFfmpeg)?;
+    let t0 = std::time::Instant::now();
+    let src = super::memfd::MemFile::new(bytes).map_err(|_| ConvErr::Unsupported)?;
+    let args = [
+        "-i",
+        &src.path(),
+        "-an",
+        "-t",
+        &o.secs.to_string(),
+        "-vf",
+        "fps=20,scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "10",
+        "-preset",
+        "veryfast",
+        "-pix_fmt",
+        "yuv420p",
+    ]
+    .map(String::from)
+    .to_vec();
+    let inter = match run(args, None, full_timeout(o.secs), "matroska").await {
+        Ok(b) if !b.is_empty() => b,
+        Ok(_) | Err(Run::Fail) => return Err(ConvErr::Unsupported),
+        Err(Run::NoFfmpeg) => return Err(ConvErr::NoFfmpeg),
+        Err(Run::Timeout) => return Err(ConvErr::Timeout),
+    };
+    // A duração real da origem manda: vídeo mais curto que o teto não gera estágios à toa.
+    let dur = match probe_source(bytes).await.and_then(|i| i.video_ms) {
+        Some(ms) => (f64::from(ms) / 1000.0).min(f64::from(o.secs)),
+        None => f64::from(o.secs),
+    };
+    drop(src);
+    let mem = super::memfd::MemFile::new(&inter).map_err(|_| ConvErr::Unsupported)?;
+    drop(inter);
+    let path = mem.path();
+    let ladder: &[(u16, u8, u8)] = match o.priority {
+        Priority::Nitidez => &NITIDEZ,
+        Priority::Fluidez => &FLUIDEZ,
+    };
+    let eff = (dur.ceil() as u32).clamp(1, o.secs);
+    let curto = dur <= 3.0; // barato: sem estimativa, vale a escada inteira
+    let mut rates: Vec<Option<Option<u64>>> = vec![None; ladder.len()];
+    let mut full = 0;
+    for st in stages(eff) {
+        for (i, &r) in ladder.iter().enumerate() {
+            if !curto {
+                if rates[i].is_none() {
+                    rates[i] = Some(sample_rate(&path, dur, r, o.framing).await?);
+                }
+                let est = rates[i].flatten().map(|b| estimate(b, st));
+                eprintln!(
+                    "DBG st={st} i={i} rate={:?} est={est:?} dur={dur}",
+                    rates[i]
+                );
+                if est.is_some_and(|e| e > o.max_bytes as u64) {
+                    continue;
+                }
+            }
+            if t0.elapsed().as_secs() > TOTAL_BUDGET_S {
+                return Err(ConvErr::Timeout);
+            }
+            full += 1;
+            match webp_q(&path, 0.0, st, r, o.framing, full_timeout(st)).await {
+                Ok(out) if out.len() <= o.max_bytes => {
+                    let rung = Rung {
+                        w: r.0,
+                        fps: r.1,
+                        q: r.2,
+                        secs: st,
+                    };
+                    return Ok((out, rung));
+                }
+                Ok(_) => {}
+                Err(Run::NoFfmpeg) => return Err(ConvErr::NoFfmpeg),
+                Err(Run::Timeout) => return Err(ConvErr::Timeout),
+                Err(Run::Fail) => return Err(ConvErr::Unsupported),
+            }
+            if !curto && full >= MAX_FULL {
+                return Err(ConvErr::TooBig);
+            }
+        }
+    }
+    Err(ConvErr::TooBig)
+}
+
+/// Vídeo/GIF -> WebP animado 512x512 dentro de `o.max_bytes`. `silicon`/`malvin` ficam como eram
+/// (10 s, 500 KB, `libwebp`); `qualidade` usa o encoder e a escada novos.
+pub async fn to_animated(bytes: &[u8], o: &AnimOpts) -> Result<(Vec<u8>, Rung), ConvErr> {
+    match o.mode {
+        Mode::Qualidade => to_animated_q(bytes, o).await,
+        m => {
+            let (b, fps, q) = to_animated_legacy(bytes, m == Mode::Malvin).await?;
+            let w = if m == Mode::Malvin { 320 } else { 512 };
+            Ok((
+                b,
+                Rung {
+                    w,
+                    fps,
+                    q,
+                    secs: 10,
+                },
+            ))
+        }
+    }
+}
+
 /// Primeira trilha de áudio -> Ogg/Opus mono, até `secs` s. Sem áudio -> `Ok(None)`.
 pub async fn extract_audio(bytes: &[u8], secs: u32) -> Result<Option<Vec<u8>>, ConvErr> {
     let _g = SEM.acquire().await.map_err(|_| ConvErr::NoFfmpeg)?;
@@ -276,6 +622,17 @@ pub async fn extract_audio(bytes: &[u8], secs: u32) -> Result<Option<Vec<u8>>, C
         Err(Run::Timeout) => return Err(ConvErr::TooBig),
         Err(Run::Fail) => return Ok(None),
     }
+    // Duração real do trecho (a mídia pode ser mais curta que `secs`): o fade-out vai no fim dele.
+    let real = probe_source(bytes)
+        .await
+        .and_then(|i| i.video_ms)
+        .map_or(f64::from(secs), |ms| {
+            (f64::from(ms) / 1000.0).min(f64::from(secs))
+        });
+    let fade = format!(
+        "afade=t=in:d=0.02,afade=t=out:st={:.2}:d=0.12",
+        (real - 0.12).max(0.0)
+    );
     let args = [
         "-i",
         &mem.path(),
@@ -284,6 +641,8 @@ pub async fn extract_audio(bytes: &[u8], secs: u32) -> Result<Option<Vec<u8>>, C
         "-vn",
         "-t",
         &secs.to_string(),
+        "-af",
+        &fade,
         "-c:a",
         "libopus",
         "-b:a",
@@ -459,6 +818,35 @@ mod tests {
         }
     }
 
+    /// Áudio extraído de um vídeo de 12 s com som: Ogg ≈ 12 s (fade não corta) e só a 1ª faixa.
+    #[tokio::test]
+    #[ignore = "precisa de ffmpeg, ffprobe e memfd"]
+    async fn extract_audio_dura_o_que_o_video() {
+        let o = Command::new("ffmpeg")
+            .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x240:rate=15:duration=12")
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=12",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+            ])
+            .args(["-f", "matroska", "pipe:1"])
+            .output()
+            .await
+            .unwrap();
+        assert!(o.status.success());
+        let ogg = extract_audio(&o.stdout, 30).await.unwrap().unwrap();
+        let ms = audio_level(&ogg).await.unwrap().2;
+        assert!(ms.abs_diff(12_000) <= 300, "{ms}");
+        let cut = extract_audio(&o.stdout, 5).await.unwrap().unwrap();
+        assert!(audio_level(&cut).await.unwrap().2.abs_diff(5000) <= 300);
+    }
+
     #[tokio::test]
     #[ignore = "precisa de ffmpeg, ffprobe e memfd"]
     async fn probe_source_com_e_sem_audio() {
@@ -500,6 +888,53 @@ mod tests {
     }
 
     #[test]
+    fn escadas_qualidade() {
+        for l in [&NITIDEZ[..], &FLUIDEZ[..]] {
+            for w in l.windows(2) {
+                assert!(w[1].0 <= w[0].0 && w[1].1 <= w[0].1 && w[1].2 <= w[0].2);
+                assert_ne!(w[0], w[1]);
+            }
+            assert!(l[..7].iter().all(|r| r.2 >= 40)); // RF2: q baixo só no fim
+            assert_eq!(l[0].0, 512);
+        }
+    }
+
+    #[test]
+    fn timeout_estimativa_e_estagios() {
+        assert_eq!(full_timeout(1), 25);
+        assert_eq!(full_timeout(30), 120);
+        assert_eq!(full_timeout(60), 240);
+        assert_eq!(estimate(10_000, 30), 330_000);
+        assert_eq!(stages(60), [60, 30, 10]);
+        assert_eq!(stages(30), [30, 15, 10]);
+        assert_eq!(stages(12), [12, 10]);
+        assert_eq!(stages(10), [10]);
+        assert_eq!(stages(4), [4]);
+    }
+
+    #[test]
+    fn parse_de_modo_enquadramento_prioridade() {
+        assert_eq!(Mode::parse("silicon"), Mode::Silicon);
+        assert_eq!(Mode::parse("malvin"), Mode::Malvin);
+        assert_eq!(Mode::parse("lixo"), Mode::Qualidade);
+        assert_eq!(Framing::parse("cortar"), Framing::Cortar);
+        assert_eq!(Framing::parse("inteiro"), Framing::Inteiro);
+        assert_eq!(Framing::parse("x"), Framing::Esticar);
+        assert_eq!(Priority::parse("fluidez"), Priority::Fluidez);
+        assert_eq!(Priority::parse("x"), Priority::Nitidez);
+    }
+
+    #[test]
+    fn filtros_de_enquadramento() {
+        assert!(rung_vf(Framing::Esticar, 512).ends_with("format=yuv420p"));
+        assert!(!rung_vf(Framing::Esticar, 512).contains(",scale=512:512"));
+        assert!(rung_vf(Framing::Esticar, 256).contains("scale=512:512"));
+        assert!(rung_vf(Framing::Cortar, 512).contains("crop=512:512"));
+        let i = rung_vf(Framing::Inteiro, 512);
+        assert!(i.contains("pad=") && i.ends_with("format=yuva420p"));
+    }
+
+    #[test]
     fn sondas_cobrem_a_escada() {
         // 3 sondas (topo, meio, fim) deixam no máximo 3 degraus por rodada de refino.
         for n in [ANIM_LADDER.len(), MALVIN_LADDER.len()] {
@@ -524,19 +959,58 @@ mod tests {
     #[ignore = "precisa de ffmpeg e VIDEO_TESTE"]
     async fn video_real_cabe_inteiro() {
         let b = std::fs::read(std::env::var("VIDEO_TESTE").unwrap()).unwrap();
-        let malvin = std::env::var("MODO_MALVIN").is_ok();
-        let (out, fps, q) = to_animated(&b, malvin).await.unwrap();
-        eprintln!("fps={fps} q={q} bytes={}", out.len());
-        assert!(out.len() <= ANIM_MAX);
+        let mode = std::env::var("MODO").map_or(Mode::Qualidade, |m| Mode::parse(&m));
+        let secs = std::env::var("SECS").map_or(10, |v| v.parse().unwrap());
+        let o = AnimOpts {
+            secs,
+            max_bytes: if secs > 10 { 900_000 } else { ANIM_MAX },
+            ..AnimOpts::base(mode)
+        };
+        let (out, r) = to_animated(&b, &o).await.unwrap();
+        eprintln!("{r:?} bytes={}", out.len());
+        assert!(out.len() <= o.max_bytes);
     }
 
     #[tokio::test]
     #[ignore = "precisa de ffmpeg e memfd"]
     async fn video_vira_webp_animado() {
         let mkv = ffmpeg_gen(&["-c:v", "mpeg4", "-f", "matroska"]).await;
-        let (out, _, _) = to_animated(&mkv, false).await.unwrap();
-        assert!(out.len() <= ANIM_MAX);
-        assert!(out.windows(4).any(|w| w == b"ANIM"));
+        for mode in [Mode::Silicon, Mode::Malvin, Mode::Qualidade] {
+            let (out, _) = to_animated(&mkv, &AnimOpts::base(mode)).await.unwrap();
+            assert!(out.len() <= ANIM_MAX, "{mode:?}");
+            assert!(out.windows(4).any(|w| w == b"ANIM"), "{mode:?}");
+        }
+    }
+
+    /// Cada enquadramento sai 512x512 animado, e 30 s com teto de 900 KB cabem.
+    #[tokio::test]
+    #[ignore = "precisa de ffmpeg, ffprobe e memfd"]
+    async fn qualidade_30s_cabe_no_teto() {
+        let o = Command::new("ffmpeg")
+            .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=1280x720:rate=30")
+            .args(["-t", "30", "-c:v", "mpeg4", "-f", "matroska", "pipe:1"])
+            .output()
+            .await
+            .unwrap();
+        assert!(o.status.success());
+        for framing in [Framing::Esticar, Framing::Cortar, Framing::Inteiro] {
+            let opts = AnimOpts {
+                framing,
+                secs: 30,
+                max_bytes: 900_000,
+                ..AnimOpts::base(Mode::Qualidade)
+            };
+            let (out, r) = to_animated(&o.stdout, &opts).await.unwrap();
+            assert!(out.len() <= 900_000, "{framing:?} {r:?} {}", out.len());
+            assert_eq!(r.secs, 30);
+            assert!(whatsapp_rust::webp::is_animated(&out));
+            // canvas 512x512: VP8X guarda (largura-1) e (altura-1) em 3 bytes
+            let v = out.windows(4).position(|w| w == b"VP8X").unwrap() + 8;
+            let dim =
+                |i: usize| u32::from_le_bytes([out[v + i], out[v + i + 1], out[v + i + 2], 0]) + 1;
+            assert_eq!((dim(4), dim(7)), (512, 512));
+        }
     }
 
     // Caminho real do bot: animado do ffmpeg + EXIF continua animado e carrega o EXIF.
@@ -544,7 +1018,9 @@ mod tests {
     #[ignore = "precisa de ffmpeg"]
     async fn animado_com_exif() {
         let mkv = ffmpeg_gen(&["-c:v", "mpeg4", "-f", "matroska"]).await;
-        let (out, _, _) = to_animated(&mkv, false).await.unwrap();
+        let (out, _) = to_animated(&mkv, &AnimOpts::base(Mode::Qualidade))
+            .await
+            .unwrap();
         let w = crate::stickers::exif::with_exif(&out, "Silicon™", "@al4sk4s").unwrap();
         assert!(whatsapp_rust::webp::is_animated(&w));
         assert!(w.windows(4).any(|x| x == b"EXIF"));
