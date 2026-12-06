@@ -51,6 +51,18 @@ pub const CMDS: &[Cmd] = &[
         in_bio: true,
     },
     Cmd {
+        name: "audio",
+        alias: &[],
+        short: "manda só o áudio (MP3) de um link ou de um vídeo/áudio",
+        long: "Extrai só o som e manda em MP3.\n\
+               • */audio link*: YouTube, TikTok, Instagram e Facebook.\n\
+               • Responda uma mensagem que tenha o link com */audio*.\n\
+               • Responda um vídeo, áudio, nota de voz ou documento (mp3, m4a, mp4...) com */audio*.\n\
+               • O teto é 500 MB; acima de ~100 MB vai como arquivo.",
+        owner_only: false,
+        in_bio: true,
+    },
+    Cmd {
         name: "help",
         alias: &["comandos"],
         short: "mostra esta ajuda",
@@ -85,6 +97,7 @@ pub const NOVIDADES: &[&str] = &[
     "Álbum de fotos de uma vez, como no WhatsApp",
     "Reação de emoji enquanto processa",
     "Figurinha e /baixar de GIF, foto e vídeo enviados como documento",
+    "/audio: só o som de links, vídeos e áudios (MP3)",
 ];
 
 const GITHUB: &str = "https://github.com/al4sk4s/Silicon";

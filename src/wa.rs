@@ -348,6 +348,7 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         && !crate::stickers::parse_cmd(text)
         && crate::stickers::parse_rename(text).is_none()
         && crate::download::handle::parse_cmd(text).is_none()
+        && crate::audio::parse_cmd(text).is_none()
     {
         return;
     }
@@ -365,6 +366,13 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         let max = st.store.delay_max_ms().unwrap_or(2000);
         tokio::time::sleep(pick_delay(min, max)).await;
         crate::download::handle::handle(&ctx, &st, &sent, arg).await;
+        return;
+    }
+    if let Some(arg) = crate::audio::parse_cmd(text) {
+        let min = st.store.delay_min_ms().unwrap_or(1000);
+        let max = st.store.delay_max_ms().unwrap_or(2000);
+        tokio::time::sleep(pick_delay(min, max)).await;
+        crate::audio::handle(&ctx, &st, &sent, arg).await;
         return;
     }
     if let Some(arg) = crate::help::parse_cmd(text) {

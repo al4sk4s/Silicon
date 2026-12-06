@@ -131,7 +131,16 @@ async fn fetch_with(
     timeout: Duration,
     q: Quality,
 ) -> Result<Fetched, DlError> {
-    let res = run(bin, url, plat, cookies_dir, tmp, timeout, q).await;
+    let res = run(
+        bin,
+        plat,
+        cookies_dir,
+        tmp,
+        timeout,
+        |c| build_args(url, tmp, c, plat, q),
+        |n| n.starts_with("v.") && n.ends_with(".mp4"),
+    )
+    .await;
     match &res {
         Ok(f) => tracing::info!(plat = plat.name(), bytes = f.size, "download ok"),
         Err(_) => tracing::warn!(plat = plat.name(), "download falhou"),
@@ -139,14 +148,78 @@ async fn fetch_with(
     res
 }
 
-async fn run(
+/// Argumentos do yt-dlp para extrair só o áudio. URL sempre depois de `--`.
+pub fn build_audio_args(url: &str, out_dir: &Path, cookies: Option<&Path>) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-f",
+        "bestaudio/best",
+        "-x",
+        "--no-cache-dir",
+        "--no-playlist",
+        "--max-filesize",
+        "500M",
+        "--no-progress",
+        "--quiet",
+        "--no-warnings",
+        "-o",
+    ]
+    .map(String::from)
+    .into();
+    a.push(format!("{}/a.%(ext)s", out_dir.display()));
+    if let Some(c) = cookies {
+        a.push("--cookies".into());
+        a.push(c.display().to_string());
+    }
+    a.push("--".into());
+    a.push(url.into());
+    a
+}
+
+pub async fn fetch_audio(
+    url: &str,
+    plat: Platform,
+    cookies_dir: &Path,
+    tmp: &Path,
+    timeout: Duration,
+) -> Result<Fetched, DlError> {
+    fetch_audio_with(&bin(), url, plat, cookies_dir, tmp, timeout).await
+}
+
+async fn fetch_audio_with(
     bin: &str,
     url: &str,
     plat: Platform,
     cookies_dir: &Path,
     tmp: &Path,
     timeout: Duration,
-    q: Quality,
+) -> Result<Fetched, DlError> {
+    let res = run(
+        bin,
+        plat,
+        cookies_dir,
+        tmp,
+        timeout,
+        |c| build_audio_args(url, tmp, c),
+        // qualquer extensão; ignora temporários do yt-dlp
+        |n| n.starts_with("a.") && !n.ends_with(".part") && !n.ends_with(".ytdl"),
+    )
+    .await;
+    match &res {
+        Ok(f) => tracing::info!(plat = plat.name(), bytes = f.size, "áudio ok"),
+        Err(_) => tracing::warn!(plat = plat.name(), "áudio falhou"),
+    }
+    res
+}
+
+/// `mk_args` recebe o caminho da cópia de cookies; `pick` escolhe o arquivo de saída pelo nome.
+async fn run(
+    bin: &str,
+    plat: Platform,
+    cookies_dir: &Path,
+    tmp: &Path,
+    timeout: Duration,
+    mk_args: impl FnOnce(Option<&Path>) -> Vec<String>,
+    pick: impl Fn(&str) -> bool,
 ) -> Result<Fetched, DlError> {
     // Cópia 0600 em tmp: o yt-dlp pode reescrever o arquivo de cookies.
     let copy = match std::fs::read(cookies::path(cookies_dir, plat)) {
@@ -165,7 +238,7 @@ async fn run(
         }
         Err(_) => None,
     };
-    let args = build_args(url, tmp, copy.as_deref(), plat, q);
+    let args = mk_args(copy.as_deref());
     let run = Command::new(bin)
         .args(&args)
         .stdin(Stdio::null())
@@ -185,7 +258,7 @@ async fn run(
     let rd = std::fs::read_dir(tmp).map_err(|_| DlError::Other)?;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with("v.") && name.ends_with(".mp4") {
+        if pick(&name) {
             let size = e.metadata().map_err(|_| DlError::Other)?.len();
             return Ok(Fetched {
                 path: e.path(),
@@ -422,6 +495,39 @@ out=$(printf %s "$o" | sed 's/%(ext)s/mp4/'); echo data > "$out""#;
         let f = r.unwrap();
         assert_eq!(f.size, 5);
         assert!(f.path.ends_with("v.mp4"));
+    }
+
+    #[test]
+    fn audio_args() {
+        let a = build_audio_args("https://x/y", Path::new("/t"), Some(Path::new("/c.txt")));
+        assert!(a.contains(&"-x".to_string()));
+        assert!(a.contains(&"--no-playlist".to_string()));
+        assert!(a.contains(&"/t/a.%(ext)s".to_string()));
+        assert_eq!(a[a.len() - 2], "--");
+        assert_eq!(a[a.len() - 1], "https://x/y");
+        let i = a.iter().position(|x| x == "--cookies").unwrap();
+        assert!(i < a.len() - 2);
+    }
+
+    #[tokio::test]
+    async fn fetch_audio_ok() {
+        let sh = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let ck = tempfile::tempdir().unwrap();
+        let body = OK.replace("mp4", "m4a");
+        let bin = fake(sh.path(), &body);
+        let f = fetch_audio_with(
+            &bin,
+            "https://x",
+            Platform::YouTube,
+            ck.path(),
+            tmp.path(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        assert!(f.size > 0);
+        assert!(f.path.ends_with("a.m4a"));
     }
 
     #[tokio::test]
