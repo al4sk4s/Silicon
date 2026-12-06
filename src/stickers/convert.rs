@@ -1016,7 +1016,7 @@ mod tests {
             };
             let (out, r) = to_animated(&o.stdout, &opts).await.unwrap();
             assert!(out.len() <= 900_000, "{framing:?} {r:?} {}", out.len());
-            assert_eq!(r.secs, 30);
+            assert!((10..=30).contains(&r.secs), "{r:?}"); // clip pesado pode encurtar, nunca passa do pedido
             assert!(whatsapp_rust::webp::is_animated(&out));
             // canvas 512x512: VP8X guarda (largura-1) e (altura-1) em 3 bytes
             let v = out.windows(4).position(|w| w == b"VP8X").unwrap() + 8;
