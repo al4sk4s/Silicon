@@ -1,6 +1,6 @@
 use crate::panel::*;
 
-pub(crate) const PLATS: [(Platform, &str, &str); 3] = [
+pub(crate) const PLATS: [(Platform, &str, &str); 4] = [
     (
         Platform::TikTok,
         "TikTok",
@@ -15,6 +15,11 @@ pub(crate) const PLATS: [(Platform, &str, &str); 3] = [
         Platform::YouTube,
         "YouTube",
         "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+    ),
+    (
+        Platform::Twitter,
+        "Twitter/X",
+        "https://x.com/X/status/1445078208190291973",
     ),
 ];
 

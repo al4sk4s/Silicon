@@ -36,6 +36,15 @@ pub fn validate(text: &str) -> Result<(Platform, String), DlError> {
         Platform::Facebook
     } else if is("youtube.com") || is("youtu.be") {
         Platform::YouTube
+    } else if is("twitter.com") || is("x.com") {
+        Platform::Twitter
+    } else if ["fixupx.com", "fxtwitter.com", "vxtwitter.com", "fixvx.com"]
+        .iter()
+        .any(|d| is(d))
+    {
+        // Embed: reescreve para x.com com o mesmo caminho; o host de embed nunca é buscado.
+        let path = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
+        return Ok((Platform::Twitter, format!("https://x.com{path}")));
     } else {
         return Err(DlError::BadHost);
     };
@@ -48,6 +57,35 @@ mod tests {
 
     fn plat(s: &str) -> Result<Platform, DlError> {
         validate(s).map(|(p, _)| p)
+    }
+
+    #[test]
+    fn twitter_e_embeds() {
+        for u in [
+            "https://x.com/a/status/1",
+            "https://twitter.com/a/status/1",
+            "https://mobile.twitter.com/a/status/1",
+            "https://www.x.com/a/status/1",
+            "https://fixupx.com/a/status/1",
+            "https://fxtwitter.com/a/status/1",
+            "https://vxtwitter.com/a/status/1",
+            "https://fixvx.com/a/status/1",
+        ] {
+            assert!(matches!(plat(u), Ok(Platform::Twitter)), "{u}");
+        }
+        // embed reescrito: o host de embed nunca é buscado
+        let (_, l) = validate("https://fixupx.com/a/status/1?s=20").unwrap();
+        assert_eq!(l, "https://x.com/a/status/1?s=20");
+        for u in [
+            "https://x.com.evil.io/a",
+            "https://notx.com/a",
+            "https://fakex.com/a",
+            "https://twitter.com@evil.com/a",
+            "https://fixupx.com.evil.io/a",
+            "https://t.co/abc",
+        ] {
+            assert_eq!(plat(u), Err(DlError::BadHost), "{u}");
+        }
     }
 
     #[test]

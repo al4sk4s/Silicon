@@ -343,7 +343,16 @@ pub async fn handle(
         let h = probe_video(&got.path).await.map(|(_, h, _)| h);
         st.dbg("baixar_yt_ok", &format!("{} bytes, altura {h:?}", got.size));
     }
-    send(ctx, st, sent, &chat, &got, tmp.path(), false).await;
+    // GIF do X chega como mp4 sem áudio: vai em loop.
+    // shortcut: qualquer vídeo mudo de tweet vira loop; reavaliar se atrapalhar.
+    let gif = plat == Platform::Twitter
+        && probe_codecs(&got.path)
+            .await
+            .is_some_and(|c| !c.contains("codec_type=audio"));
+    if plat == Platform::Twitter {
+        st.dbg("baixar_tw_ok", &format!("{} bytes, gif={gif}", got.size));
+    }
+    send(ctx, st, sent, &chat, &got, tmp.path(), gif).await;
     // `tmp` cai aqui e apaga o diretório (RF12), em qualquer caminho acima.
 }
 

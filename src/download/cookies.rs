@@ -183,11 +183,13 @@ pub fn json_to_netscape(json: &str, plat: Platform) -> Result<String, String> {
     if items.is_empty() {
         return Err("A lista de cookies está vazia.".into());
     }
-    let base = match plat {
-        Platform::TikTok => "tiktok.com",
-        Platform::Instagram => "instagram.com",
-        Platform::Facebook => "facebook.com",
-        Platform::YouTube => "youtube.com",
+    // O login do X vale em x.com e twitter.com: aceita os dois.
+    let bases: &[&str] = match plat {
+        Platform::TikTok => &["tiktok.com"],
+        Platform::Instagram => &["instagram.com"],
+        Platform::Facebook => &["facebook.com"],
+        Platform::YouTube => &["youtube.com"],
+        Platform::Twitter => &["x.com", "twitter.com"],
     };
     let mut out = String::from("# Netscape HTTP Cookie File\n");
     let mut kept = 0;
@@ -196,7 +198,10 @@ pub fn json_to_netscape(json: &str, plat: Platform) -> Result<String, String> {
             continue;
         };
         let host = domain.trim_start_matches('.').to_ascii_lowercase();
-        if host != base && !host.ends_with(&format!(".{base}")) {
+        if !bases
+            .iter()
+            .any(|b| host == *b || host.ends_with(&format!(".{b}")))
+        {
             continue;
         }
         let value = str_of(o, "value").unwrap_or("");
@@ -223,7 +228,7 @@ pub fn json_to_netscape(json: &str, plat: Platform) -> Result<String, String> {
         kept += 1;
     }
     if kept == 0 {
-        return Err(format!("Nenhum cookie de {base} encontrado."));
+        return Err(format!("Nenhum cookie de {} encontrado.", bases[0]));
     }
     Ok(out)
 }
@@ -271,6 +276,15 @@ mod tests {
       {"name":"o","value":"y","domain":".example.com","path":"/"},
       {"name":"fake","value":"z","domain":"nottiktok.com","path":"/"}
     ]"#;
+
+    #[test]
+    fn twitter_aceita_x_e_twitter() {
+        let j = r#"[{"name":"auth_token","value":"v","domain":".x.com"},
+            {"name":"ct0","value":"v","domain":".twitter.com"},
+            {"name":"o","value":"v","domain":".evil.com"}]"#;
+        let s = json_to_netscape(j, Platform::Twitter).unwrap();
+        assert!(s.contains("auth_token") && s.contains("ct0") && !s.contains("evil"));
+    }
 
     #[test]
     fn converts_and_filters() {

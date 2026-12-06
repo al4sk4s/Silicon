@@ -227,8 +227,8 @@ impl Store {
 
     fn cookies_key(plat: &str) -> Result<String> {
         match plat {
-            "tiktok" | "instagram" | "youtube" => Ok(format!("cookies_status_{plat}")),
-            _ => Err("plataforma deve ser tiktok, instagram ou youtube".into()),
+            "tiktok" | "instagram" | "youtube" | "twitter" => Ok(format!("cookies_status_{plat}")),
+            _ => Err("plataforma deve ser tiktok, instagram, youtube ou twitter".into()),
         }
     }
 

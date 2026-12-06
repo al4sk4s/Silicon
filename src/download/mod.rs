@@ -1,4 +1,4 @@
-//! Spec 004/009: `/baixar` (TikTok, Instagram, Facebook e YouTube via yt-dlp e gallery-dl externos).
+//! Spec 004/009: `/baixar` (TikTok, Instagram, Facebook, YouTube e Twitter/X via yt-dlp e gallery-dl externos).
 pub mod cookies;
 pub mod gallery;
 pub mod handle;
@@ -17,6 +17,7 @@ pub enum Platform {
     Instagram,
     Facebook,
     YouTube,
+    Twitter,
 }
 
 impl Platform {
@@ -27,6 +28,7 @@ impl Platform {
             Platform::Instagram => "instagram",
             Platform::Facebook => "facebook",
             Platform::YouTube => "youtube",
+            Platform::Twitter => "twitter",
         }
     }
 }
@@ -59,11 +61,11 @@ pub enum DlError {
 }
 
 const BAD_HOST: &[&str] = &[
-    "Só aceito links de TikTok, Instagram, Facebook e YouTube.",
-    "Esse link eu não pego, só TikTok, Instagram, Facebook e YouTube.",
-    "Link estranho: aqui só vai TikTok, Instagram, Facebook ou YouTube.",
-    "Não reconheci esse link, manda de TikTok, Instagram, Facebook ou YouTube.",
-    "Desse site eu não baixo, só TikTok, Instagram, Facebook e YouTube.",
+    "Só aceito links de TikTok, Instagram, Facebook, YouTube e Twitter/X.",
+    "Esse link eu não pego, só TikTok, Instagram, Facebook, YouTube e Twitter/X.",
+    "Link estranho: aqui só vai TikTok, Instagram, Facebook, YouTube ou Twitter/X.",
+    "Não reconheci esse link, manda de TikTok, Instagram, Facebook, YouTube ou Twitter/X.",
+    "Desse site eu não baixo, só TikTok, Instagram, Facebook, YouTube e Twitter/X.",
 ];
 const NO_URL: &[&str] = &[
     "Uso: /baixar <link> (ou responda uma mensagem com o link).",

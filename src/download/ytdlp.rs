@@ -97,6 +97,7 @@ pub fn classify(stderr: &str) -> DlError {
         "no video formats",
         "there is no video",
         "no video in this post",
+        "no video could be found",
         "unsupported url",
         "ip address is blocked",
         "404",
@@ -415,6 +416,15 @@ mod tests {
             Live
         );
         assert_eq!(classify("ERROR: [youtube] x: Video unavailable"), NotFound);
+    }
+
+    #[test]
+    fn classifica_twitter() {
+        use DlError::*;
+        assert_eq!(
+            classify("ERROR: [twitter] 20: No video could be found in this tweet"),
+            NotFound
+        );
     }
 
     #[test]

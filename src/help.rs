@@ -38,9 +38,9 @@ pub const CMDS: &[Cmd] = &[
     Cmd {
         name: "baixar",
         alias: &["dl", "download"],
-        short: "baixa vídeos e fotos do TikTok, Instagram, Facebook e YouTube",
+        short: "baixa vídeos e fotos do TikTok, Instagram, Facebook, YouTube e Twitter/X",
         long: "Mande */baixar link* ou responda uma mensagem que tenha o link.\n\
-               • Aceita TikTok, Instagram, Facebook e YouTube (vídeo e Shorts).\n\
+               • Aceita TikTok, Instagram, Facebook, YouTube (vídeo e Shorts) e Twitter/X (vídeo, GIF e fotos).\n\
                • Vídeos e também fotos/carrosséis (chegam como álbum, até 10 itens por link).\n\
                • Acima de 100 MB vai como arquivo; o teto é 100 MB (YouTube: 500 MB).\n\
                • YouTube: _/baixar 1080 link_ (ou 720, 480, best). Sem opção = 720p.\n\
@@ -55,7 +55,7 @@ pub const CMDS: &[Cmd] = &[
         alias: &[],
         short: "manda só o áudio (MP3) de um link ou de um vídeo/áudio",
         long: "Extrai só o som e manda em MP3.\n\
-               • */audio link*: YouTube, TikTok, Instagram e Facebook.\n\
+               • */audio link*: YouTube, TikTok, Instagram, Facebook e Twitter/X.\n\
                • Responda uma mensagem que tenha o link com */audio*.\n\
                • Responda um vídeo, áudio, nota de voz ou documento (mp3, m4a, mp4...) com */audio*.\n\
                • O teto é 500 MB; acima de ~100 MB vai como arquivo.",
@@ -98,6 +98,7 @@ pub const NOVIDADES: &[&str] = &[
     "Reação de emoji enquanto processa",
     "Figurinha e /baixar de GIF, foto e vídeo enviados como documento",
     "/audio: só o som de links, vídeos e áudios (MP3)",
+    "Links do Twitter/X no /baixar e no /audio",
 ];
 
 const GITHUB: &str = "https://github.com/al4sk4s/Silicon";
