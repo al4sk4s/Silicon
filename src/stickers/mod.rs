@@ -338,26 +338,58 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     let mut audio_failed = false;
     if matches!(src.kind, Kind::Video) && st.store.sticker_sound().unwrap_or(true) {
         let cap = ANIM_SECS.min(st.store.sticker_sound_max_s().unwrap_or(10));
+        // Spec 014 (fase A): só diagnóstico, nada abaixo muda o que é enviado. Só números (P4).
+        let src_info = convert::probe_source(&bytes).await;
         match convert::extract_audio(&bytes, cap).await {
             Ok(Some(ogg)) => {
-                let nivel = match convert::audio_level(&ogg).await {
-                    Some((pico, rms, dur)) => {
-                        format!("pico {pico}, rms {rms} de 32767, áudio de {dur} s")
-                    }
+                let lvl = convert::audio_level(&ogg).await;
+                let cont = convert::probe_ogg(&ogg).await;
+                let s1 = |ms: Option<u32>| {
+                    ms.map_or("?".into(), |m| format!("{:.1}", f64::from(m) / 1000.0))
+                };
+                let nivel = match lvl {
+                    Some((pico, rms, _)) => format!("pico {pico}, rms {rms} de 32767"),
                     None => "nível não medido".into(),
                 };
-                st.dbg(
-                    "figurinha_som",
-                    &format!(
-                        "áudio extraído {} bytes (teto {cap} s), {nivel}; webp {} KB, origem {} KB",
-                        ogg.len(),
-                        webp.len() / 1024,
-                        bytes.len() / 1024
+                let (faixa, origem) = match &src_info {
+                    None => ("sondagem-falhou", "?".to_string()),
+                    Some(i) => (
+                        if i.has_audio { "sim" } else { "não" },
+                        format!(
+                            "{}/{} Hz",
+                            i.a_codec.as_deref().unwrap_or("?"),
+                            i.a_rate.map_or("?".into(), |r| r.to_string())
+                        ),
                     ),
+                };
+                let nums = format!(
+                    "vídeo {} s; ogg decodificado {} s; container {} s; cap {cap}; declarado {cap}; {} bytes; origem {origem}; faixa {faixa}; {nivel}; webp {} KB, origem {} KB",
+                    s1(src_info.as_ref().and_then(|i| i.video_ms)),
+                    s1(lvl.map(|l| l.2)),
+                    s1(cont),
+                    ogg.len(),
+                    webp.len() / 1024,
+                    bytes.len() / 1024
                 );
+                st.dbg("figurinha_som", &nums);
+                if lvl.is_some_and(|l| convert::diverge(cap, l.2)) {
+                    st.dbg("som_duracao_diverge", &nums);
+                }
                 sound = Sound::New(ogg, cap);
             }
-            Ok(None) => st.dbg("figurinha_som", "vídeo sem faixa de áudio"),
+            Ok(None) => st.dbg(
+                "figurinha_som",
+                &format!(
+                    "vídeo sem faixa de áudio (faixa {})",
+                    src_info
+                        .as_ref()
+                        .map_or("sondagem-falhou", |i| if i.has_audio {
+                            "sim: extração falhou"
+                        } else {
+                            "não"
+                        })
+                ),
+            ),
             Err(e) => {
                 st.dbg("figurinha_erro_som", &format!("extração falhou: {e:?}"));
                 audio_failed = true;

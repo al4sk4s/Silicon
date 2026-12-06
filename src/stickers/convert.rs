@@ -301,7 +301,82 @@ pub async fn extract_audio(bytes: &[u8], secs: u32) -> Result<Option<Vec<u8>>, C
     }
 }
 
-/// Diagnóstico: (pico, RMS, duração em s) do áudio extraído, em escala 0..32767. None se não decodificar.
+/// Spec 014: a duração declarada (s) diverge da real (ms) por mais de 300 ms?
+pub fn diverge(declared_s: u32, real_ms: u32) -> bool {
+    (i64::from(declared_s) * 1000 - i64::from(real_ms)).abs() > 300
+}
+
+/// Fatos da mídia de origem, só para o Debug (spec 014).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SrcInfo {
+    pub video_ms: Option<u32>,
+    pub a_codec: Option<String>,
+    pub a_rate: Option<u32>,
+    pub has_audio: bool,
+}
+
+/// Lê a saída padrão do ffprobe (`[STREAM]`/`[FORMAT]` com `chave=valor`). Vazio -> tudo "não".
+pub fn parse_src(txt: &str) -> SrcInfo {
+    let mut info = SrcInfo::default();
+    let (mut tipo, mut codec, mut rate) = (String::new(), String::new(), String::new());
+    for l in txt.lines() {
+        match l.split_once('=') {
+            Some(("codec_type", v)) => tipo = v.into(),
+            Some(("codec_name", v)) => codec = v.into(),
+            Some(("sample_rate", v)) => rate = v.into(),
+            Some(("duration", v)) => {
+                info.video_ms = v.parse::<f64>().ok().map(|s| (s * 1000.0).round() as u32);
+            }
+            _ if l == "[/STREAM]" => {
+                if tipo == "audio" && !info.has_audio {
+                    info.has_audio = true;
+                    info.a_codec = Some(codec.clone());
+                    info.a_rate = rate.parse().ok();
+                }
+                (tipo, codec, rate) = Default::default();
+            }
+            _ => {}
+        }
+    }
+    info
+}
+
+/// ffprobe sobre um memfd (seekable: o pipe devolve duração N/A). Stdout só; None se falhar.
+async fn ffprobe(bytes: &[u8], entries: &str) -> Option<String> {
+    let mem = super::memfd::MemFile::new(bytes).ok()?;
+    let out = timeout(
+        Duration::from_secs(10),
+        Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", entries, "-i", &mem.path()])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Sonda a origem (duração, faixa de áudio). `None` = ffprobe falhou (≠ "sem faixa").
+pub async fn probe_source(bytes: &[u8]) -> Option<SrcInfo> {
+    let t = ffprobe(
+        bytes,
+        "stream=codec_type,codec_name,sample_rate:format=duration",
+    )
+    .await?;
+    Some(parse_src(&t))
+}
+
+/// Duração (ms) que o container do Ogg declara; difere da decodificada = Ogg mal fechado.
+pub async fn probe_ogg(ogg: &[u8]) -> Option<u32> {
+    parse_src(&ffprobe(ogg, "format=duration").await?).video_ms
+}
+
+/// Diagnóstico: (pico, RMS, duração em ms) do áudio extraído, em escala 0..32767. None se não decodificar.
 /// Só para a aba Debug dizer se o som está mudo na origem.
 pub async fn audio_level(ogg: &[u8]) -> Option<(u16, u32, u32)> {
     let args = ["-i", "pipe:0", "-ac", "1", "-ar", "8000"]
@@ -319,7 +394,7 @@ pub async fn audio_level(ogg: &[u8]) -> Option<(u16, u32, u32)> {
     }
     let peak = s.iter().map(|v| v.unsigned_abs()).max()?;
     let rms = (s.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>() / s.len() as f64).sqrt();
-    Some((peak, rms as u32, (s.len() / 8000) as u32))
+    Some((peak, rms as u32, (s.len() / 8) as u32)) // 8000 amostras/s = 8 por ms
 }
 
 #[cfg(test)]
@@ -334,6 +409,63 @@ mod tests {
         assert_eq!(v[4..8], n.to_le_bytes());
         assert!(fix_riff(b"RIFF\0\0\0\0WAVEfmt ".to_vec()).is_none());
         assert!(fix_riff(b"RIFF".to_vec()).is_none());
+    }
+
+    #[test]
+    fn diverge_fronteiras() {
+        assert!(!diverge(9, 9000));
+        assert!(diverge(10, 9000));
+        assert!(!diverge(10, 10_100));
+        assert!(!diverge(10, 9700) && !diverge(10, 10_300)); // 300 ms ainda ok
+        assert!(diverge(10, 9699) && diverge(10, 10_301));
+    }
+
+    #[test]
+    fn parse_src_casos() {
+        let com = "[STREAM]\ncodec_name=mpeg4\ncodec_type=video\n[/STREAM]\n[STREAM]\ncodec_name=aac\ncodec_type=audio\nsample_rate=44100\n[/STREAM]\n[FORMAT]\nduration=3.023000\n[/FORMAT]\n";
+        let i = parse_src(com);
+        assert_eq!(i.video_ms, Some(3023));
+        assert!(i.has_audio && i.a_codec.as_deref() == Some("aac") && i.a_rate == Some(44100));
+        let sem = "[STREAM]\ncodec_name=h264\ncodec_type=video\n[/STREAM]\n[FORMAT]\nduration=N/A\n[/FORMAT]\n";
+        let i = parse_src(sem);
+        assert!(!i.has_audio && i.video_ms.is_none());
+        assert_eq!(parse_src(""), SrcInfo::default());
+    }
+
+    /// Ogg/Opus mono de `s` segundos, como o `extract_audio` gera.
+    async fn ogg_gen(s: &str) -> Vec<u8> {
+        let o = Command::new("ffmpeg")
+            .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("sine=d={s}"))
+            .args([
+                "-c:a", "libopus", "-b:a", "32k", "-ac", "1", "-f", "ogg", "pipe:1",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(o.status.success());
+        o.stdout
+    }
+
+    #[tokio::test]
+    #[ignore = "precisa de ffmpeg, ffprobe e memfd"]
+    async fn ogg_duracao_real_e_container() {
+        for (s, ms) in [("9", 9000), ("10.8", 10_800)] {
+            let ogg = ogg_gen(s).await;
+            let dec = audio_level(&ogg).await.unwrap().2;
+            let cont = probe_ogg(&ogg).await.unwrap();
+            assert!(dec.abs_diff(ms) <= 300, "decodificado {dec} vs {ms}");
+            assert!(cont.abs_diff(ms) <= 300, "container {cont} vs {ms}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "precisa de ffmpeg, ffprobe e memfd"]
+    async fn probe_source_com_e_sem_audio() {
+        let mkv = ffmpeg_gen(&["-c:v", "mpeg4", "-f", "matroska"]).await;
+        let i = probe_source(&mkv).await.unwrap();
+        assert!(!i.has_audio && i.video_ms.is_some());
+        assert!(probe_source(b"lixo").await.is_none());
     }
 
     async fn ffmpeg_gen(args: &[&str]) -> Vec<u8> {
