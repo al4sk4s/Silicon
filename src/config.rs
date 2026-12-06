@@ -79,6 +79,13 @@ impl Store {
     /// Spec 016, uma vez: o modo `silicon`/ausente passa a `qualidade` (o novo padrão; `malvin` é
     /// escolha explícita e fica) e o som de 10 s (antigo padrão gravado pelo painel) passa a 30 s.
     fn migr_016(&self) -> Result<()> {
+        // 016b: o padrão da prioridade virou fluidez; o painel já pode ter gravado "nitidez" sem o dono escolher
+        if self.get("migr_016b")?.is_none() {
+            if self.get("sticker_priority")?.as_deref() == Some("nitidez") {
+                self.set("sticker_priority", "fluidez")?;
+            }
+            self.set("migr_016b", "1")?;
+        }
         if self.get("migr_016")?.is_some() {
             return Ok(());
         }
@@ -242,13 +249,13 @@ impl Store {
         self.set_choice("sticker_framing", &["esticar", "cortar", "inteiro"], v)
     }
 
-    /// Prioridade da escada: "nitidez" (padrão) ou "fluidez". Lixo cai em "nitidez".
+    /// Prioridade da escada: "fluidez" (padrão) ou "nitidez". Lixo cai em "fluidez".
     pub fn sticker_priority(&self) -> Result<String> {
-        self.choice("sticker_priority", &["nitidez", "fluidez"])
+        self.choice("sticker_priority", &["fluidez", "nitidez"])
     }
 
     pub fn set_sticker_priority(&self, v: &str) -> Result<()> {
-        self.set_choice("sticker_priority", &["nitidez", "fluidez"], v)
+        self.set_choice("sticker_priority", &["fluidez", "nitidez"], v)
     }
 
     // valor gravado se estiver na lista; senão o primeiro (o padrão)
@@ -602,9 +609,9 @@ mod tests {
         s.set_sticker_framing("cortar").unwrap();
         assert_eq!(s.sticker_framing().unwrap(), "cortar");
         assert!(s.set_sticker_framing("x").is_err());
-        assert_eq!(s.sticker_priority().unwrap(), "nitidez");
-        s.set_sticker_priority("fluidez").unwrap();
         assert_eq!(s.sticker_priority().unwrap(), "fluidez");
+        s.set_sticker_priority("nitidez").unwrap();
+        assert_eq!(s.sticker_priority().unwrap(), "nitidez");
         assert!(s.set_sticker_priority("x").is_err());
         assert_eq!(s.sticker_sound_max_kb().unwrap(), 900);
         s.set_sticker_sound_max_kb(1500).unwrap();

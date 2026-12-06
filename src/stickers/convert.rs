@@ -52,7 +52,7 @@ impl Framing {
     }
 }
 
-/// Prioridade da escada (`sticker_priority`); lixo cai em `Nitidez`.
+/// Prioridade da escada (`sticker_priority`); lixo cai em `Fluidez` (fps alto, qualidade cai antes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
     Nitidez,
@@ -61,10 +61,10 @@ pub enum Priority {
 
 impl Priority {
     pub fn parse(s: &str) -> Priority {
-        if s == "fluidez" {
-            Priority::Fluidez
-        } else {
+        if s == "nitidez" {
             Priority::Nitidez
+        } else {
+            Priority::Fluidez
         }
     }
 }
@@ -85,7 +85,7 @@ impl AnimOpts {
         AnimOpts {
             mode,
             framing: Framing::Esticar,
-            priority: Priority::Nitidez,
+            priority: Priority::Fluidez,
             max_bytes: ANIM_MAX,
             secs: 10,
         }
@@ -366,17 +366,22 @@ const NITIDEZ: [(u16, u8, u8); 12] = [
     (192, 5, 15),
     (160, 4, 10),
 ];
-const FLUIDEZ: [(u16, u8, u8); 11] = [
-    (512, 20, 80),
-    (448, 20, 75),
-    (384, 20, 70),
-    (320, 15, 65),
-    (288, 15, 55),
-    (256, 12, 50),
-    (224, 12, 40),
-    (224, 10, 35),
-    (192, 10, 30),
-    (192, 8, 20),
+/// Padrão: segura 15 fps e deixa a qualidade cair antes da resolução (spec 016, pedido do dono).
+const FLUIDEZ: [(u16, u8, u8); 15] = [
+    (512, 15, 80),
+    (512, 15, 70),
+    (512, 15, 60),
+    (512, 15, 50),
+    (512, 15, 40),
+    (448, 15, 40),
+    (448, 12, 40),
+    (384, 12, 35),
+    (384, 12, 30),
+    (320, 12, 30),
+    (320, 10, 25),
+    (256, 10, 25),
+    (256, 8, 20),
+    (192, 8, 15),
     (160, 6, 10),
 ];
 /// Tempo máximo de um pedido inteiro (conversão); passou, desiste.
@@ -544,8 +549,16 @@ async fn to_animated_q(bytes: &[u8], o: &AnimOpts) -> Result<(Vec<u8>, Rung), Co
     let curto = dur <= 3.0; // barato: sem estimativa, vale a escada inteira
     let mut rates: Vec<Option<Option<u64>>> = vec![None; ladder.len()];
     let mut full = 0;
-    for st in stages(eff) {
-        for (i, &r) in ladder.iter().enumerate() {
+    let sts = stages(eff);
+    // Antes do último estágio só vale a parte boa da escada: encurtar o vídeo é melhor que 160 px a 6 fps.
+    let piso = ladder.len() * 2 / 3;
+    for (si, &st) in sts.iter().enumerate() {
+        let lim = if si + 1 == sts.len() {
+            ladder.len()
+        } else {
+            piso
+        };
+        for (i, &r) in ladder[..lim].iter().enumerate() {
             if !curto {
                 if rates[i].is_none() {
                     rates[i] = Some(sample_rate(&path, dur, r, o.framing).await?);
@@ -920,8 +933,8 @@ mod tests {
         assert_eq!(Framing::parse("cortar"), Framing::Cortar);
         assert_eq!(Framing::parse("inteiro"), Framing::Inteiro);
         assert_eq!(Framing::parse("x"), Framing::Esticar);
-        assert_eq!(Priority::parse("fluidez"), Priority::Fluidez);
-        assert_eq!(Priority::parse("x"), Priority::Nitidez);
+        assert_eq!(Priority::parse("nitidez"), Priority::Nitidez);
+        assert_eq!(Priority::parse("x"), Priority::Fluidez);
     }
 
     #[test]

@@ -252,8 +252,11 @@ pub(crate) fn settings_page(st: &AppState, cat: &str, msg: &str) -> String {
                         &select(
                             "sticker_priority",
                             &[
-                                ("nitidez", "nitidez: perde fps antes de resolução"),
-                                ("fluidez", "fluidez: perde resolução antes de fps"),
+                                (
+                                    "fluidez",
+                                    "fluidez: segura 15 fps, perde qualidade/resolução antes"
+                                ),
+                                ("nitidez", "nitidez: segura a resolução, perde fps antes"),
                             ],
                             &s.sticker_priority().unwrap_or_default(),
                             "",
