@@ -18,6 +18,7 @@ pub const CMDS: &[Cmd] = &[
         short: "cria figurinha de imagem, vídeo ou GIF",
         long: "Responda uma imagem, vídeo, GIF ou figurinha com */s*.\n\
                • Vídeo e GIF viram figurinha animada (até 10 s), com o som original quando tem.\n\
+               • Também funciona com arquivo enviado como documento (GIF, foto, vídeo).\n\
                • Exemplo: responda uma foto e mande _/s_.\n\
                • Apelidos: /fig, /figurinha.",
         owner_only: false,
@@ -42,6 +43,7 @@ pub const CMDS: &[Cmd] = &[
                • Aceita TikTok, Instagram e Facebook.\n\
                • Vídeos e também fotos/carrosséis (chegam como álbum, até 10 itens por link).\n\
                • O vídeo vem na melhor qualidade; acima de 64 MB vai como arquivo.\n\
+               • Responda um documento (GIF, foto, vídeo) com */baixar* e ele volta como mídia normal.\n\
                • Exemplo: _/baixar https://www.tiktok.com/..._\n\
                • Apelidos: /dl, /download.",
         owner_only: false,
@@ -81,6 +83,7 @@ pub const NOVIDADES: &[&str] = &[
     "Download de vídeos e fotos (TikTok, Instagram e Facebook)",
     "Álbum de fotos de uma vez, como no WhatsApp",
     "Reação de emoji enquanto processa",
+    "Figurinha e /baixar de GIF, foto e vídeo enviados como documento",
 ];
 
 const GITHUB: &str = "https://github.com/al4sk4s/Silicon";

@@ -1,6 +1,6 @@
 # Spec 011 — Mídia enviada como documento (`/figurinha` e `/baixar`)
 
-Status: **decisões aprovadas pelo dono em 2026-12-06; falta aprovar o texto** · Depende de: 002, 004-figurinhas-animadas, 004-downloader, 009
+Status: **implementada em 2026-12-06 (falta validar no WhatsApp real)** · Depende de: 002, 004-figurinhas-animadas, 004-downloader, 009
 
 ## Por quê
 Quem manda "sem compressão" no WhatsApp envia foto, vídeo e GIF como **documento**. Hoje

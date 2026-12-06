@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod detector;
 mod dispatch;
+mod docs;
 mod download;
 mod help;
 mod lock;

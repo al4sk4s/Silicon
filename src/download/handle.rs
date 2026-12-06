@@ -109,6 +109,9 @@ async fn ensure_compatible(st: &crate::state::AppState, got: &mut ytdlp::Fetched
             "23",
             "-pix_fmt",
             "yuv420p",
+            // libx264/yuv420p exige dimensões pares (GIF e fotos costumam vir ímpares).
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:a",
             "aac",
             "-b:a",
@@ -240,10 +243,23 @@ pub async fn handle(
     } else {
         quoted.unwrap_or("")
     };
-    let (plat, link) = match url::validate(text) {
-        Ok(v) => v,
+    // Link vence documento; sem link, tenta o documento citado (ou da própria mensagem), spec 011.
+    let mut doc = None;
+    let mut target = None;
+    match url::validate(text) {
+        Ok(v) => target = Some(v),
+        Err(DlError::NoUrl) => match quoted_doc(&ctx.message) {
+            Some(d) => match doc_kind(&d) {
+                Some(k) => doc = Some((k, d)),
+                None => {
+                    st.dbg("doc_recusado", "tipo");
+                    return say(ctx, sent, "Esse tipo de arquivo não dá para baixar.").await;
+                }
+            },
+            None => return fail(DlError::NoUrl).await,
+        },
         Err(e) => return fail(e).await,
-    };
+    }
     let max = st.store.dl_per_min().unwrap_or(2);
     match st.dl_limit.check(&chat, std::time::Instant::now(), max) {
         crate::stickers::limit::Verdict::Allow => {}
@@ -256,6 +272,10 @@ pub async fn handle(
             return;
         }
     }
+    if let Some((kind, d)) = doc {
+        return doc_flow(ctx, st, sent, &chat, kind, d).await;
+    }
+    let Some((plat, link)) = target else { return };
     if !ytdlp::ok() {
         ytdlp::probe().await; // o probe do boot pode ter falhado de forma intermitente
     }
@@ -294,8 +314,128 @@ pub async fn handle(
     if got.size > MAX_TOTAL {
         return fail(DlError::TooBig).await;
     }
-    send(ctx, st, sent, &chat, &got, tmp.path()).await;
+    send(ctx, st, sent, &chat, &got, tmp.path(), false).await;
     // `tmp` cai aqui e apaga o diretório (RF12), em qualquer caminho acima.
+}
+
+/// Tipo de um documento recebido (spec 011): só Gif/Image/Video interessam; áudio e o resto não.
+fn doc_kind(d: &wa::message::DocumentMessage) -> Option<crate::docs::DocKind> {
+    use crate::docs::{DocKind, classify_doc};
+    let (mime, nome) = (d.mimetype.as_deref(), d.file_name.as_deref());
+    match classify_doc(mime.unwrap_or(""), nome.unwrap_or(""))? {
+        k @ (DocKind::Gif | DocKind::Image | DocKind::Video) => Some(k),
+        DocKind::Audio => None,
+    }
+}
+
+/// Documento da mensagem citada, ou da própria mensagem (comando na legenda).
+fn quoted_doc(msg: &wa::Message) -> Option<wa::message::DocumentMessage> {
+    let src = msg
+        .context_info()
+        .and_then(|c| c.quoted_message.as_option())
+        .unwrap_or(msg);
+    src.get_base_message().document_message.as_option().cloned()
+}
+
+#[cfg(test)]
+fn doc_target(msg: &wa::Message) -> Option<crate::docs::DocKind> {
+    doc_kind(msg.get_base_message().document_message.as_option()?)
+}
+
+/// `/baixar` de um documento: baixa e reenvia como mídia normal (GIF → vídeo com loop).
+async fn doc_flow(
+    ctx: &MessageContext,
+    st: &crate::state::AppState,
+    sent: &crate::wa::Sent,
+    chat: &str,
+    kind: crate::docs::DocKind,
+    d: wa::message::DocumentMessage,
+) {
+    use crate::docs::DocKind;
+    use whatsapp_rust::download::DownloadLimits;
+    let fail = |e: DlError| {
+        st.dbg("baixar_recusa", &format!("{e:?}"));
+        say(ctx, sent, e.reply())
+    };
+    let max = if kind == DocKind::Image {
+        MAX_IMAGE
+    } else {
+        MAX_TOTAL
+    };
+    // Só o sufixo da extensão vai ao log e ao disco (P4: nunca o nome inteiro).
+    let ext = d
+        .file_name
+        .as_deref()
+        .and_then(|n| n.rsplit_once('.'))
+        .map(|(_, e)| e.to_lowercase())
+        .unwrap_or_default();
+    let len = d.file_length.unwrap_or(0);
+    if len > max {
+        st.dbg("doc_recusado", "pesado");
+        return fail(DlError::TooBig).await;
+    }
+    st.dbg(
+        "doc_aceito",
+        &format!(
+            "mime {}; ext {ext}; {len} bytes",
+            d.mimetype.as_deref().unwrap_or("")
+        ),
+    );
+    let Ok(_permit) = st.dl_sem.try_acquire() else {
+        return fail(DlError::Busy).await;
+    };
+    let Ok(tmp) = tempfile::tempdir() else {
+        return fail(DlError::Other).await;
+    };
+    match ctx.react(crate::stickers::variante(REACOES)).await {
+        Ok(r) => sent.add(r.message_id.as_str()),
+        Err(e) => st.dbg("baixar_erro_reacao", &e.to_string()),
+    }
+    let bytes = match ctx
+        .client
+        .download(&d, DownloadLimits::new(max + 65_536, max))
+        .await
+    {
+        Ok(b) => b,
+        Err(e) => {
+            st.dbg("baixar_erro_doc", &e.to_string());
+            return fail(DlError::Other).await;
+        }
+    };
+    // O ffmpeg decide pelo conteúdo; a extensão só serve ao mime da foto. jfif é JPEG.
+    let ext = match kind {
+        DocKind::Gif => "gif",
+        DocKind::Image if matches!(ext.as_str(), "png" | "webp") => ext.as_str(),
+        DocKind::Image => "jpg",
+        _ if matches!(ext.as_str(), "mov" | "webm" | "mkv") => ext.as_str(),
+        _ => "mp4",
+    };
+    let path = tmp.path().join(format!("d.{ext}"));
+    if tokio::fs::write(&path, &bytes).await.is_err() {
+        return fail(DlError::Other).await;
+    }
+    let size = bytes.len() as u64;
+    drop(bytes);
+    if kind == DocKind::Image {
+        let item = gallery::Item {
+            path,
+            size,
+            kind: gallery::ItemKind::Image,
+        };
+        return send_items(ctx, st, sent, chat, vec![item], tmp.path()).await;
+    }
+    let mut got = ytdlp::Fetched { path, size };
+    // shortcut: GIF grande recodificado pode estourar os 120 s do ensure_compatible; mantém o limite.
+    ensure_compatible(st, &mut got, tmp.path()).await;
+    if got.size > MAX_TOTAL {
+        return fail(DlError::TooBig).await;
+    }
+    send(ctx, st, sent, chat, &got, tmp.path(), kind == DocKind::Gif).await;
+}
+
+/// `gif_playback` do vídeo: só marca quando é GIF.
+fn gif_playback(gif: bool) -> Option<bool> {
+    gif.then_some(true)
 }
 
 /// Monta a mensagem de vídeo (ou documento, se grande) já enviada ao servidor de mídia.
@@ -307,6 +447,7 @@ async fn build_video(
     got: &ytdlp::Fetched,
     dir: &Path,
     quote: MessageField<wa::ContextInfo>,
+    gif: bool,
 ) -> Option<wa::Message> {
     use whatsapp_rust::download::MediaType;
     let doc = as_document(got.size);
@@ -363,6 +504,7 @@ async fn build_video(
         v.mimetype = Some("video/mp4".into());
         v.streaming_sidecar = up.streaming_sidecar;
         v.jpeg_thumbnail = thumb;
+        v.gif_playback = gif_playback(gif);
         if let Some((w, h, s)) = dims {
             v.width = Some(w);
             v.height = Some(h);
@@ -504,9 +646,10 @@ async fn send(
     chat: &str,
     got: &ytdlp::Fetched,
     tmp: &Path,
+    gif: bool,
 ) {
     let quote = MessageField::some(ctx.build_quote_context());
-    let Some(m) = build_video(ctx, st, chat, got, tmp, quote).await else {
+    let Some(m) = build_video(ctx, st, chat, got, tmp, quote, gif).await else {
         return say(ctx, sent, "Não consegui enviar").await;
     };
     let doc = as_document(got.size);
@@ -602,7 +745,7 @@ async fn send_items(
                     size: it.size,
                 };
                 ensure_compatible(st, &mut g, &dir).await;
-                build_video(ctx, st, chat, &g, &dir, q).await
+                build_video(ctx, st, chat, &g, &dir, q, false).await
             }
         };
         msgs.extend(m);
@@ -653,7 +796,7 @@ async fn send_items(
             path: it.path.clone(),
             size: it.size,
         };
-        if let Some(m) = build_video(ctx, st, chat, &g, &dir, MessageField::none()).await
+        if let Some(m) = build_video(ctx, st, chat, &g, &dir, MessageField::none(), false).await
             && let Ok(r) = ctx.send_message(m).await
         {
             sent.add(r.message_id.as_str());
@@ -670,6 +813,33 @@ async fn send_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_playback_so_quando_gif() {
+        assert_eq!(gif_playback(true), Some(true));
+        assert_eq!(gif_playback(false), None);
+    }
+
+    #[test]
+    fn doc_target_por_mime_e_nome() {
+        use crate::docs::DocKind;
+        let mk = |mime: &str, name: &str| {
+            let mut d = wa::message::DocumentMessage::default();
+            d.mimetype = Some(mime.into());
+            d.file_name = Some(name.into());
+            let mut m = wa::Message::default();
+            m.document_message = MessageField::some(d);
+            m
+        };
+        assert_eq!(doc_target(&mk("image/png", "a.png")), Some(DocKind::Image));
+        assert_eq!(doc_target(&mk("video/mp4", "a.mp4")), Some(DocKind::Video));
+        assert_eq!(
+            doc_target(&mk("application/octet-stream", "x.gif")),
+            Some(DocKind::Gif)
+        );
+        assert_eq!(doc_target(&mk("application/pdf", "a.pdf")), None);
+        assert_eq!(doc_target(&mk("audio/mpeg", "a.mp3")), None);
+    }
 
     #[test]
     fn detecta_codec_incompativel() {

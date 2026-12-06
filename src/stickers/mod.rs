@@ -191,11 +191,15 @@ pub struct Source {
     pub view_once: bool,
     /// Mensagem já desembrulhada (base); o download sai dela.
     pub media: wa::Message,
+    /// Veio como documento (arquivo), não como imagem/vídeo nativo.
+    pub doc: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SrcErr {
     NoMedia,
+    /// Documento que não vira figurinha (pdf, áudio...).
+    Unsupported,
 }
 
 /// Fonte da mídia: a mensagem citada, ou a própria (comando na legenda).
@@ -205,10 +209,20 @@ pub fn pick_source(msg: &wa::Message) -> Result<Source, SrcErr> {
         .and_then(|c| c.quoted_message.as_option())
         .unwrap_or(msg);
     let base = src.get_base_message();
+    let mut doc = false;
     let kind = if base.image_message.is_set() {
         Kind::Image
     } else if base.video_message.is_set() {
         Kind::Video
+    } else if let Some(d) = base.document_message.as_option() {
+        use crate::docs::{DocKind, classify_doc};
+        doc = true;
+        let (mime, name) = (d.mimetype.as_deref(), d.file_name.as_deref());
+        match classify_doc(mime.unwrap_or(""), name.unwrap_or("")) {
+            Some(DocKind::Image) => Kind::Image,
+            Some(DocKind::Gif | DocKind::Video) => Kind::Video,
+            Some(DocKind::Audio) | None => return Err(SrcErr::Unsupported),
+        }
     } else {
         return Err(SrcErr::NoMedia);
     };
@@ -216,6 +230,7 @@ pub fn pick_source(msg: &wa::Message) -> Result<Source, SrcErr> {
         kind,
         view_once: src.is_view_once(),
         media: base.clone(),
+        doc,
     })
 }
 
@@ -280,8 +295,13 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     if !check::ffmpeg_ok() {
         return reply("ffmpeg ausente").await;
     }
-    let Ok(src) = pick_source(&ctx.message) else {
-        return reply(variante(USO_S)).await;
+    let src = match pick_source(&ctx.message) {
+        Ok(s) => s,
+        Err(SrcErr::NoMedia) => return reply(variante(USO_S)).await,
+        Err(SrcErr::Unsupported) => {
+            st.dbg("doc_recusado", "tipo");
+            return reply("Esse tipo de arquivo não vira figurinha").await;
+        }
     };
     // Não suportado: a citação vem sem media_key (T10); nem tenta baixar.
     if src.view_once {
@@ -289,6 +309,18 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     }
     use whatsapp_rust::download::{DownloadLimits, Downloadable};
     let (max_plain, file_len, dl): (u64, Option<u64>, &dyn Downloadable) = match src.kind {
+        _ if src.doc => match src.media.document_message.as_option() {
+            Some(m) => (
+                if src.kind == Kind::Image {
+                    MAX_IMG
+                } else {
+                    MAX_VID
+                },
+                m.file_length,
+                m,
+            ),
+            None => return reply("Não consegui baixar").await,
+        },
         Kind::Image => match src.media.image_message.as_option() {
             Some(m) => (MAX_IMG, m.file_length, m),
             None => return reply("Não consegui baixar").await,
@@ -299,7 +331,24 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
         },
     };
     if file_len.is_some_and(|n| n > max_plain) {
+        if src.doc {
+            st.dbg("doc_recusado", "pesado");
+        }
         return reply("Mídia pesada demais").await;
+    }
+    if let Some(d) = src.media.document_message.as_option().filter(|_| src.doc) {
+        // só mime e extensão (nunca o nome do arquivo, P4)
+        let ext = d
+            .file_name
+            .as_deref()
+            .and_then(|n| n.rsplit_once('.'))
+            .map_or("", |x| x.1);
+        let info = format!(
+            "mime {}; ext {ext}; {} bytes",
+            d.mimetype.as_deref().unwrap_or("?"),
+            file_len.map_or("?".into(), |n| n.to_string())
+        );
+        st.dbg("doc_aceito", &info);
     }
     // Resposta visual imediata (já passou o atraso P8); a figurinha vem depois. Falha é ignorada.
     if let Ok(r) = ctx.react(variante(REACOES)).await {
@@ -803,6 +852,37 @@ mod tests {
     fn caption_on_own_image() {
         let s = pick_source(&img(None)).unwrap();
         assert_eq!(s.kind, Kind::Image);
+    }
+
+    fn doc(mime: &str, name: &str) -> wa::Message {
+        let mut d = wa::message::DocumentMessage::default();
+        d.mimetype = Some(mime.into());
+        d.file_name = Some(name.into());
+        let mut m = wa::Message::default();
+        m.document_message = MessageField::some(d);
+        m
+    }
+
+    #[test]
+    fn documentos() {
+        let k = |m: wa::Message| pick_source(&quoting(m));
+        let s = k(doc("image/png", "a.png")).unwrap();
+        assert_eq!((s.kind, s.doc), (Kind::Image, true));
+        assert_eq!(k(doc("video/mp4", "a.mp4")).unwrap().kind, Kind::Video);
+        let o = "application/octet-stream";
+        assert_eq!(k(doc(o, "x.gif")).unwrap().kind, Kind::Video);
+        assert_eq!(
+            k(doc("application/pdf", "a.pdf")).unwrap_err(),
+            SrcErr::Unsupported
+        );
+        assert!(!pick_source(&quoting(img(None))).unwrap().doc);
+        // documento com legenda vem embrulhado
+        let mut w = wa::message::FutureProofMessage::default();
+        w.message = MessageField::some(doc("image/jpeg", "a.jpg"));
+        let mut m = wa::Message::default();
+        m.document_with_caption_message = MessageField::some(w);
+        let s = k(m).unwrap();
+        assert_eq!((s.kind, s.doc), (Kind::Image, true));
     }
 
     #[test]
