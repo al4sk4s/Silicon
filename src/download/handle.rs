@@ -415,6 +415,12 @@ async fn doc_flow(
         return fail(DlError::Other).await;
     }
     let size = bytes.len() as u64;
+    // WebP animado numa foto-documento vira vídeo em loop, como o GIF (o WhatsApp não anima image/webp).
+    let kind = if kind == DocKind::Image && crate::docs::is_animated_webp(&bytes) {
+        DocKind::Gif
+    } else {
+        kind
+    };
     drop(bytes);
     if kind == DocKind::Image {
         let item = gallery::Item {

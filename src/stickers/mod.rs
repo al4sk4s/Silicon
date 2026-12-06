@@ -366,9 +366,15 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
         }
     };
     let dl_ms = t0.elapsed().as_millis();
+    // WebP animado enviado como foto/documento: o ffmpeg decodifica os quadros como vídeo.
+    let kind = if src.kind == Kind::Image && crate::docs::is_animated_webp(&bytes) {
+        Kind::Video
+    } else {
+        src.kind
+    };
     let malvin = st.store.video_sticker_mode().is_ok_and(|m| m == "malvin");
     let t1 = std::time::Instant::now();
-    let webp = match make(src.kind, &bytes, malvin).await {
+    let webp = match make(kind, &bytes, malvin).await {
         Ok(w) => w,
         Err(m) => {
             st.push_event("figurinha_erro", &chat);
@@ -377,7 +383,7 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     };
     // Só tempos e tipo (sem conteúdo): mostra onde está a demora.
     tracing::info!(
-        video = src.kind == Kind::Video,
+        video = kind == Kind::Video,
         dl_ms,
         conv_ms = t1.elapsed().as_millis(),
         "figurinha: etapas"
@@ -385,7 +391,7 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
     // Som (spec 005): só vídeo, flag ligada; falha do ffmpeg = sticker mudo + aviso.
     let mut sound = Sound::None;
     let mut audio_failed = false;
-    if matches!(src.kind, Kind::Video) && st.store.sticker_sound().unwrap_or(true) {
+    if matches!(kind, Kind::Video) && st.store.sticker_sound().unwrap_or(true) {
         let cap = ANIM_SECS.min(st.store.sticker_sound_max_s().unwrap_or(10));
         // Spec 014 (fase A): só diagnóstico, nada abaixo muda o que é enviado. Só números (P4).
         let src_info = convert::probe_source(&bytes).await;
@@ -444,7 +450,7 @@ pub async fn handle(ctx: &MessageContext, st: &crate::state::AppState, sent: &cr
                 audio_failed = true;
             }
         }
-    } else if matches!(src.kind, Kind::Video) {
+    } else if matches!(kind, Kind::Video) {
         st.dbg("figurinha_som", "desligado nos ajustes");
     }
     drop(bytes); // viewOnce: a mídia original some da memória aqui

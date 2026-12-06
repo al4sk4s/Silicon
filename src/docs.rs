@@ -35,6 +35,11 @@ pub fn classify_doc(mime: &str, file_name: &str) -> Option<DocKind> {
     }
 }
 
+/// WebP animado: contêiner RIFF/WEBP com chunk VP8X e o bit de animação (0x02) ligado.
+pub fn is_animated_webp(b: &[u8]) -> bool {
+    b.len() > 20 && &b[..4] == b"RIFF" && &b[8..16] == b"WEBPVP8X" && b[20] & 0x02 != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +55,16 @@ mod tests {
             assert_eq!(classify_doc(o, &format!("a.{e}")), Some(DocKind::Video));
         }
         assert_eq!(classify_doc(o, "x.JFIF"), Some(DocKind::Image));
+    }
+
+    #[test]
+    fn webp_animado() {
+        let mut b = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02".to_vec();
+        assert!(is_animated_webp(&b));
+        b[20] = 0x10; // VP8X sem animação (só alfa/ICC)
+        assert!(!is_animated_webp(&b));
+        assert!(!is_animated_webp(b"RIFF\0\0\0\0WEBPVP8 abcdefgh"));
+        assert!(!is_animated_webp(b""));
     }
 
     #[test]
