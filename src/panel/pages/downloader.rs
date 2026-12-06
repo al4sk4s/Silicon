@@ -14,7 +14,7 @@ pub(crate) const PLATS: [(Platform, &str, &str); 3] = [
     (
         Platform::YouTube,
         "YouTube",
-        "https://www.youtube.com/watch?v=...",
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
     ),
 ];
 
