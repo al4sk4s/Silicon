@@ -1,13 +1,14 @@
 # Constituição do Silicon
 
-> Versão 1.2.0 · Ratificada em 2026-11-19 · Emenda 1.2.0 em 2026-12-08 · Autor: Al4sk4s
-> 1.2.0: P10 (diretrizes do WhatsApp). 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
+> Versão 1.3.0 · Ratificada em 2026-11-19 · Emenda 1.3.0 em 2026-12-08 · Autor: Al4sk4s
+> 1.3.0: "O que é o Silicon" passa a admitir até duas contas e grupos de até ~10 pessoas (spec 019). 1.2.0: P10 (diretrizes do WhatsApp). 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
 > Uma spec, plano ou código que contrarie a constituição está errado — quem muda é a
 > spec/plano/código, não a regra. Mudar regra: discutir com o dono e subir a versão
 > (MAJOR = remove/inverte · MINOR = adiciona · PATCH = só texto).
 
 ## O que é o Silicon
-Bot de WhatsApp em Rust, de terminal, de uso pessoal, para um grupo pequeno de conhecidos.
+Bot de WhatsApp em Rust, de terminal, de uso pessoal, com até duas contas (uma por número do
+dono), para grupos pequenos de conhecidos (até ~10 pessoas).
 Comandos de figurinha primeiro; outros depois, via spec.
 
 ## Princípios

@@ -119,7 +119,7 @@
 5. `/JID self` com `owner_jid` ainda vazio: responde só o JID da conta, sem gravar nada.
 
 ## Conferência com a constituição (v1.2.0)
-- **Conflito de texto, não de regra**: "O que é o Silicon" diz "grupo pequeno de
+- **Conflito de texto, não de regra (emenda 1.3.0 aplicada)**: "O que é o Silicon" diz "grupo pequeno de
   conhecidos" (uma conta). A comunidade tem **até 10 pessoas e não vai crescer** (dono,
   2026-12-08). Proposta de **emenda MINOR 1.3.0** (só texto): "…de uso pessoal, **com até
   duas contas**, para grupos pequenos (até ~10 pessoas)". O dono autorizou emendar; fazer
