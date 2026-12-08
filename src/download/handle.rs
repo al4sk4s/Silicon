@@ -312,7 +312,10 @@ pub async fn handle(
             sent.add(r.message_id.as_str());
             st.dbg("baixar_reacao", "ok");
         }
-        Err(e) => st.dbg("baixar_erro_reacao", &e.to_string()),
+        Err(e) => {
+            st.dbg("baixar_erro_reacao", &e.to_string());
+            st.push_event("baixar_erro_reacao", &chat);
+        }
     }
     let base = st.store.dl_timeout_s().unwrap_or(120);
     // YouTube tem teto de 500 MB: 5× o tempo (a medir no [WA]).
@@ -427,7 +430,10 @@ async fn doc_flow(
     };
     match ctx.react(crate::stickers::variante(REACOES)).await {
         Ok(r) => sent.add(r.message_id.as_str()),
-        Err(e) => st.dbg("baixar_erro_reacao", &e.to_string()),
+        Err(e) => {
+            st.dbg("baixar_erro_reacao", &e.to_string());
+            st.push_event("baixar_erro_reacao", chat);
+        }
     }
     let bytes = match ctx
         .client

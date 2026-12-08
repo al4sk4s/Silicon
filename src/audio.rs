@@ -233,7 +233,10 @@ pub async fn handle(
     };
     match ctx.react(crate::stickers::variante(REACOES)).await {
         Ok(r) => sent.add(r.message_id.as_str()),
-        Err(e) => st.dbg("audio_erro_reacao", &e.to_string()),
+        Err(e) => {
+            st.dbg("audio_erro_reacao", &e.to_string());
+            st.push_event("audio_erro_reacao", &chat);
+        }
     }
     let out = tmp.path().join("out.mp3");
     let origem = match (src, media) {
