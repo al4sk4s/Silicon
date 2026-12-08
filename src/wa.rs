@@ -190,8 +190,20 @@ where
 /// Atraso configurado antes de responder (P8).
 pub(crate) async fn pause(st: &AppState) {
     let min = st.store.delay_min_ms().unwrap_or(1000);
-    let max = st.store.delay_max_ms().unwrap_or(2000);
+    let max = st.store.delay_max_ms().unwrap_or(2500);
     tokio::time::sleep(pick_delay(min, max)).await;
+}
+
+/// Como `pause`, mas mostrando "digitando…" no chat enquanto espera (best-effort).
+pub(crate) async fn pause_for(st: &AppState, ctx: &MessageContext) {
+    if st.store.typing_on().unwrap_or(true) {
+        let _ = ctx
+            .client
+            .chatstate()
+            .send_composing(&ctx.info.source.chat)
+            .await;
+    }
+    pause(st).await;
 }
 
 async fn say(ctx: &MessageContext, sent: &Sent, t: &str) {
@@ -324,9 +336,12 @@ async fn react_ok(ctx: &MessageContext, sent: &Sent) {
     }
 }
 
-/// Atraso aleatório configurado (P8). Mínimo maior que máximo vira o mínimo.
+/// Atraso aleatório na faixa configurada (P8). Média de dois sorteios: concentra perto do
+/// meio da faixa, como gente, sem nunca sair dela. Mínimo maior que máximo vira o mínimo.
 pub fn pick_delay(min: u64, max: u64) -> Duration {
-    Duration::from_millis(rand::rng().random_range(min..=max.max(min)))
+    let max = max.max(min);
+    let mut r = rand::rng();
+    Duration::from_millis((r.random_range(min..=max) + r.random_range(min..=max)) / 2)
 }
 
 async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
@@ -375,9 +390,7 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         return;
     }
     if admin && let Some(c) = parse_chat_cmd(text) {
-        let min = st.store.delay_min_ms().unwrap_or(1000);
-        let max = st.store.delay_max_ms().unwrap_or(2000);
-        tokio::time::sleep(pick_delay(min, max)).await;
+        pause_for(&st, &ctx).await;
         handle_chat_cmd(&ctx, &st, &sent, &chat, c).await;
         return;
     }
@@ -391,29 +404,23 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     }
     st.push_event("comando", &chat);
     if crate::stickers::parse_cmd(text) {
-        let min = st.store.delay_min_ms().unwrap_or(1000);
-        let max = st.store.delay_max_ms().unwrap_or(2000);
-        tokio::time::sleep(pick_delay(min, max)).await;
+        pause_for(&st, &ctx).await;
         crate::stickers::handle(&ctx, &st, &sent).await;
         return;
     }
     if let Some(arg) = crate::download::handle::parse_cmd(text) {
         st.dbg("baixar_comando", "chegou ao despacho");
-        let min = st.store.delay_min_ms().unwrap_or(1000);
-        let max = st.store.delay_max_ms().unwrap_or(2000);
-        tokio::time::sleep(pick_delay(min, max)).await;
+        pause_for(&st, &ctx).await;
         crate::download::handle::handle(&ctx, &st, &sent, arg).await;
         return;
     }
     if let Some(arg) = crate::audio::parse_cmd(text) {
-        let min = st.store.delay_min_ms().unwrap_or(1000);
-        let max = st.store.delay_max_ms().unwrap_or(2000);
-        tokio::time::sleep(pick_delay(min, max)).await;
+        pause_for(&st, &ctx).await;
         crate::audio::handle(&ctx, &st, &sent, arg).await;
         return;
     }
     if let Some(arg) = crate::help::parse_cmd(text) {
-        pause(&st).await;
+        pause_for(&st, &ctx).await;
         let txt = crate::help::help_text(arg, admin);
         say(&ctx, &sent, &txt).await;
         st.dbg(
@@ -423,14 +430,12 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         return;
     }
     if crate::help::parse_updatedc(text) {
-        pause(&st).await;
+        pause_for(&st, &ctx).await;
         handle_updatedc(&ctx, &st, &sent, admin).await;
         return;
     }
     if let Some(args) = crate::stickers::parse_rename(text) {
-        let min = st.store.delay_min_ms().unwrap_or(1000);
-        let max = st.store.delay_max_ms().unwrap_or(2000);
-        tokio::time::sleep(pick_delay(min, max)).await;
+        pause_for(&st, &ctx).await;
         crate::stickers::handle_rename(&ctx, &st, &sent, args).await;
         return;
     }
@@ -441,9 +446,7 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     if reply.starts_with('/') {
         return;
     }
-    let min = st.store.delay_min_ms().unwrap_or(1000);
-    let max = st.store.delay_max_ms().unwrap_or(2000);
-    tokio::time::sleep(pick_delay(min, max)).await;
+    pause_for(&st, &ctx).await;
     match send_retry(|| ctx.reply(reply.clone())).await {
         Ok(r) => sent.add(r.message_id.as_str()),
         Err(e) => {
@@ -453,12 +456,12 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     }
 }
 
-/// Sobe o bot e bloqueia até o fim da sessão. O número do pair code vem de `st.pairing.phone`;
+/// Sobe o bot e bloqueia até o fim da sessão. O número do pair code vem das settings (`pair_target`);
 /// o painel pode pedir `st.restart` (tentar de novo / trocar número) e a sessão sobe de novo.
 pub async fn run(st: Arc<AppState>, session_db: &str) -> Result<(), Box<dyn std::error::Error>> {
     let sent = Arc::new(Sent::default());
     loop {
-        let phone = st.lock_pairing().phone.clone();
+        let phone = st.store.pair_target().ok().flatten();
         let bot = build(&st, &sent, session_db, phone).await?;
         let client = bot.client();
         *st.client.lock().unwrap_or_else(|e| e.into_inner()) = Some(client.clone());
@@ -477,26 +480,39 @@ pub async fn run(st: Arc<AppState>, session_db: &str) -> Result<(), Box<dyn std:
                 reason,
                 whatsapp_rust::RunCompletionReason::ShutdownRequested
             );
-            if shutdown || st.lock_pairing().exhausted {
+            // Logout por outro motivo de fim também espera: sair aqui deixaria a sessão morta no
+            // disco e o systemd a reabriria em loop (P8).
+            let logged_out = st.lock_pairing().logged_out;
+            if shutdown || logged_out || st.lock_pairing().exhausted {
                 st.restart.notified().await;
             } else {
                 // Fim sem pedido de shutdown (ex.: reconexão esgotada): erro, para o systemd reiniciar.
                 return Err(format!("bot terminou sem pedido de shutdown: {reason:?}").into());
             }
         }
+        *st.client.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // `bot.run()` consome o bot; soltando também o client, o SQLite fecha antes de apagar
+        // (aberto em WAL, sobrariam -wal/-shm com credencial).
+        drop(client);
         if st.lock_pairing().logged_out {
             // Sessão morta: sem isso o próximo build() reabriria o mesmo session.db e
             // deslogaria de novo na hora (loop de reconexão que o P8 proíbe). O flag só é
             // zerado quando o QR/código novo chega (on_qr_code/on_pair_code), pra o painel
             // poder mostrar "sessão encerrada" durante a espera (spec 017, RF4).
-            let _ = std::fs::remove_file(session_db);
+            for f in session_files(session_db) {
+                let _ = std::fs::remove_file(f);
+            }
         }
-        *st.client.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let mut p = st.lock_pairing();
         p.qr = None;
         p.code = None;
         p.exhausted = false;
     }
+}
+
+/// Arquivo da sessão e os auxiliares do SQLite em modo WAL.
+fn session_files(db: &str) -> [String; 3] {
+    [db.to_string(), format!("{db}-wal"), format!("{db}-shm")]
 }
 
 async fn build(
@@ -684,6 +700,14 @@ mod tests {
         assert_eq!(parse_chat_cmd("/c foo"), Some(ChatCmd::Usage));
         assert_eq!(parse_chat_cmd("/cx allow"), None);
         assert_eq!(parse_chat_cmd("/s"), None);
+    }
+
+    #[test]
+    fn session_files_inclui_wal_e_shm() {
+        assert_eq!(
+            super::session_files("/d/session.db"),
+            ["/d/session.db", "/d/session.db-wal", "/d/session.db-shm"]
+        );
     }
 
     #[test]

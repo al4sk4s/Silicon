@@ -3,7 +3,11 @@ use crate::panel::*;
 /// Categorias de Ajustes: (id na URL, título, campos do formulário).
 const CATS: [(&str, &str, &[&str]); 4] = [
     ("geral", "Geral", &["owner_jid"]),
-    ("mensagens", "Mensagens", &["delay_min_ms", "delay_max_ms"]),
+    (
+        "tempos",
+        "Tempos",
+        &["delay_min_s", "delay_max_s", "typing_on", "dl_timeout_s"],
+    ),
     (
         "figurinhas",
         "Figurinhas",
@@ -44,7 +48,11 @@ fn current_fields(st: &AppState) -> HashMap<String, String> {
         m.insert(k.to_string(), v);
     };
     put("delay_min_ms", s.delay_min_ms().unwrap_or(1000).to_string());
-    put("delay_max_ms", s.delay_max_ms().unwrap_or(2000).to_string());
+    put("delay_max_ms", s.delay_max_ms().unwrap_or(2500).to_string());
+    if s.typing_on().unwrap_or(true) {
+        put("typing_on", "1".into());
+    }
+    put("dl_timeout_s", s.dl_timeout_s().unwrap_or(120).to_string());
     put(
         "owner_jid",
         s.owner_jid().ok().flatten().unwrap_or_default(),
@@ -121,34 +129,72 @@ pub(crate) fn settings_page(st: &AppState, cat: &str, msg: &str) -> String {
                 "Só o dono pode usar comandos de administração.",
             ),
         ),
-        "mensagens" => (
-            "Atraso antes de responder, para parecer humano.",
-            format!(
-                "<div class=\"form-grid\">{}{}</div>",
-                field(
-                    "Atraso mínimo (ms)",
-                    "delay_min_ms",
-                    &number_input(
-                        "delay_min_ms",
-                        &s.delay_min_ms().unwrap_or(1000).to_string(),
-                        "0",
-                        "600000"
+        "tempos" => {
+            let (mn, mx) = (
+                s.delay_min_ms().unwrap_or(1000),
+                s.delay_max_ms().unwrap_or(2500),
+            );
+            let secs = |ms: u64| format!("{:.1}", ms as f64 / 1000.0);
+            let hint = format!(
+                "<p class=\"hint\">A cada comando o bot sorteia uma espera entre {} e {} s; \
+                         na prática fica quase sempre perto de {} s, e varia de um comando para outro.</p>",
+                secs(mn),
+                secs(mx),
+                secs((mn + mx) / 2)
+            );
+            (
+                "Quanto tempo o bot espera antes de agir, para parecer gente e não robô.",
+                format!(
+                    "<div class=\"form-grid\">{}{}</div>{}{}{}{}",
+                    field(
+                        "Espera mínima antes de responder (segundos)",
+                        "delay_min_s",
+                        &input(
+                            "delay_min_s",
+                            &secs(mn),
+                            "type=\"number\" min=\"1\" max=\"30\" step=\"0.5\" required"
+                        ),
+                        "Nunca responde mais rápido que isso (mínimo 1 s)."
                     ),
-                    ""
-                ),
-                field(
-                    "Atraso máximo (ms)",
-                    "delay_max_ms",
-                    &number_input(
-                        "delay_max_ms",
-                        &s.delay_max_ms().unwrap_or(2000).to_string(),
-                        "0",
-                        "600000"
+                    field(
+                        "Espera máxima antes de responder (segundos)",
+                        "delay_max_s",
+                        &input(
+                            "delay_max_s",
+                            &secs(mx),
+                            "type=\"number\" min=\"1\" max=\"30\" step=\"0.5\" required"
+                        ),
+                        "Teto da espera (até 30 s)."
                     ),
-                    ""
+                    hint,
+                    switch(
+                        "typing_on",
+                        "Mostrar \"digitando…\" enquanto espera",
+                        s.typing_on().unwrap_or(true)
+                    ),
+                    field(
+                        "Tempo limite de um download (segundos)",
+                        "dl_timeout_s",
+                        &number_input(
+                            "dl_timeout_s",
+                            &s.dl_timeout_s().unwrap_or(120).to_string(),
+                            "10",
+                            "600"
+                        ),
+                        "Passou disso, o /baixar desiste. YouTube aceita 5× esse valor."
+                    ),
+                    card(
+                        "Outros tempos (só leitura)",
+                        "<ul class=\"stack\">\
+                     <li><b>Reconexão:</b> se a internet cair, a biblioteca tenta de novo sozinha, esperando 1 s, \
+                     depois mais, até no máximo 15 min entre tentativas (com variação). Não dá para mudar.</li>\
+                     <li><b>QR de pareamento:</b> 60 s o primeiro e 20 s os seguintes. <b>Código por número:</b> 180 s.</li>\
+                     <li><b>Limites por minuto</b> (figurinhas, downloads) e <b>alertas</b> ficam nas abas \
+                     Figurinhas, Downloader e Monitoramento.</li></ul>",
+                    ),
                 ),
-            ),
-        ),
+            )
+        }
         "figurinhas" => {
             let mode = s.video_sticker_mode().unwrap_or_default();
             (
@@ -378,17 +424,44 @@ pub(crate) async fn settings_post(State(st): S, Form(f): Fields) -> Response {
 
 fn apply_settings(st: &AppState, f: &HashMap<String, String>, cat: &str) -> Response {
     let num = |k: &str| f.get(k).and_then(|v| v.trim().parse::<u64>().ok());
-    let (Some(min), Some(max)) = (num("delay_min_ms"), num("delay_max_ms")) else {
+    // o formulário novo manda segundos (aceita vírgula); sem ele vale o valor em ms
+    let ms = |ks: &str, kms: &str| match f.get(ks) {
+        Some(v) => v
+            .trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .map(|x| (x * 1000.0).round() as u64),
+        None => num(kms),
+    };
+    let (Some(min), Some(max)) = (
+        ms("delay_min_s", "delay_min_ms"),
+        ms("delay_max_s", "delay_max_ms"),
+    ) else {
         return (
             StatusCode::BAD_REQUEST,
             Html(settings_page(
                 st,
                 cat,
-                "Atrasos devem ser números inteiros.",
+                "A espera deve ser um número de segundos.",
             )),
         )
             .into_response();
     };
+    if !(crate::config::DELAY_MIN_MS..=crate::config::DELAY_MAX_MS).contains(&min)
+        || !(crate::config::DELAY_MIN_MS..=crate::config::DELAY_MAX_MS).contains(&max)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Html(settings_page(
+                st,
+                cat,
+                "A espera deve ficar entre 1 e 30 segundos.",
+            )),
+        )
+            .into_response();
+    }
     if min > max {
         return (
             StatusCode::BAD_REQUEST,
@@ -400,6 +473,23 @@ fn apply_settings(st: &AppState, f: &HashMap<String, String>, cat: &str) -> Resp
         )
             .into_response();
     }
+    let dl_timeout = match f.get("dl_timeout_s") {
+        None => st.store.dl_timeout_s().unwrap_or(120),
+        Some(v) => match v.trim().parse::<u64>() {
+            Ok(n) if (10..=600).contains(&n) => n,
+            _ => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Html(settings_page(
+                        st,
+                        cat,
+                        "Tempo limite do download: 10 a 600 s.",
+                    )),
+                )
+                    .into_response();
+            }
+        },
+    };
     let Some(per_min) = f
         .get("sticker_per_min")
         .and_then(|v| v.trim().parse::<usize>().ok())
@@ -544,8 +634,9 @@ fn apply_settings(st: &AppState, f: &HashMap<String, String>, cat: &str) -> Resp
             Some(m) => st.store.set_sticker_priority(m.trim()),
             None => Ok(()),
         })
-        .and_then(|_| st.store.set("delay_min_ms", &min.to_string()))
-        .and_then(|_| st.store.set("delay_max_ms", &max.to_string()))
+        .and_then(|_| st.store.set_delay(min, max))
+        .and_then(|_| st.store.set_typing_on(f.contains_key("typing_on")))
+        .and_then(|_| st.store.set_dl_timeout_s(dl_timeout))
         .and_then(|_| st.store.set("owner_jid", owner));
     match res {
         Ok(()) => Html(settings_page(st, cat, "Salvo.")).into_response(),

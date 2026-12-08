@@ -39,6 +39,9 @@ fn hhmm_valido(s: &str) -> bool {
         && m.parse::<u8>().is_ok_and(|m| m < 60)
 }
 
+pub const DELAY_MIN_MS: u64 = 1000;
+pub const DELAY_MAX_MS: u64 = 30_000;
+
 impl Store {
     /// Abre (ou cria) o banco em `path`, com permissão 0600 em Unix, e migra.
     pub fn open(path: &Path) -> Result<Store> {
@@ -175,12 +178,82 @@ impl Store {
             .unwrap_or(default))
     }
 
+    // faixa do atraso humano (P8): piso de 1 s e teto de 30 s; valor antigo fora disso é corrigido ao ler
     pub fn delay_min_ms(&self) -> Result<u64> {
-        self.get_u64("delay_min_ms", 1000)
+        Ok(self
+            .get_u64("delay_min_ms", 1000)?
+            .clamp(DELAY_MIN_MS, DELAY_MAX_MS))
     }
 
     pub fn delay_max_ms(&self) -> Result<u64> {
-        self.get_u64("delay_max_ms", 2000)
+        Ok(self
+            .get_u64("delay_max_ms", 2500)?
+            .clamp(DELAY_MIN_MS, DELAY_MAX_MS))
+    }
+
+    pub fn set_delay(&self, min: u64, max: u64) -> Result<()> {
+        if !(DELAY_MIN_MS..=DELAY_MAX_MS).contains(&min)
+            || !(DELAY_MIN_MS..=DELAY_MAX_MS).contains(&max)
+        {
+            return Err("o atraso deve ficar entre 1 e 30 segundos".into());
+        }
+        if min > max {
+            return Err("o mínimo não pode ser maior que o máximo".into());
+        }
+        self.set("delay_min_ms", &min.to_string())?;
+        self.set("delay_max_ms", &max.to_string())
+    }
+
+    // "digitando…" antes de responder; ligado por padrão
+    pub fn typing_on(&self) -> Result<bool> {
+        Ok(self.get("typing_on")?.as_deref() != Some("0"))
+    }
+
+    pub fn set_typing_on(&self, on: bool) -> Result<()> {
+        self.set("typing_on", if on { "1" } else { "0" })
+    }
+
+    // método de pareamento escolhido no painel: "qr" (padrão) ou "phone"
+    pub fn pair_method(&self) -> Result<String> {
+        Ok(match self.get("pair_method")?.as_deref() {
+            Some("phone") => "phone".into(),
+            _ => "qr".into(),
+        })
+    }
+
+    pub fn pair_phone(&self) -> Result<Option<String>> {
+        Ok(self.get("pair_phone")?.filter(|p| crate::valid_phone(p)))
+    }
+
+    // `phone` só vale com número válido; vazio com método "phone" é erro
+    pub fn set_pair(&self, method: &str, phone: &str) -> Result<()> {
+        if !phone.is_empty() && !crate::valid_phone(phone) {
+            return Err("número inválido: só dígitos com DDI (8 a 15)".into());
+        }
+        match method {
+            "qr" => {}
+            "phone" if !phone.is_empty() => {}
+            "phone" => return Err("informe o número para parear por código".into()),
+            _ => return Err("método de pareamento desconhecido".into()),
+        }
+        self.set("pair_method", method)?;
+        self.set("pair_phone", phone)
+    }
+
+    // número para o pair code: só com método "phone" e número salvo
+    pub fn pair_target(&self) -> Result<Option<String>> {
+        Ok(if self.pair_method()? == "phone" {
+            self.pair_phone()?
+        } else {
+            None
+        })
+    }
+
+    pub fn set_dl_timeout_s(&self, n: u64) -> Result<()> {
+        if !(10..=600).contains(&n) {
+            return Err("tempo limite do download deve estar entre 10 e 600 s".into());
+        }
+        self.set("dl_timeout_s", &n.to_string())
     }
 
     // fora de 1..=30 ou lixo no banco cai no padrão 3
@@ -289,7 +362,7 @@ impl Store {
         self.set("dl_per_min", &n.to_string())
     }
 
-    // só leitura; fora de 10..=600 ou lixo cai no padrão 120 s
+    // fora de 10..=600 ou lixo cai no padrão 120 s
     pub fn dl_timeout_s(&self) -> Result<u64> {
         Ok(self
             .get("dl_timeout_s")?
@@ -578,7 +651,7 @@ mod tests {
     fn settings_and_defaults() {
         let s = Store::memory().unwrap();
         assert_eq!(s.delay_min_ms().unwrap(), 1000);
-        assert_eq!(s.delay_max_ms().unwrap(), 2000);
+        assert_eq!(s.delay_max_ms().unwrap(), 2500);
         assert_eq!(s.bind().unwrap(), "127.0.0.1:8787");
         assert_eq!(s.owner_jid().unwrap(), None);
         assert_eq!(s.password_hash().unwrap(), None);
@@ -586,7 +659,7 @@ mod tests {
         s.set("delay_min_ms", "700").unwrap();
         s.set("owner_jid", "x@s.whatsapp.net").unwrap();
         assert_eq!(s.get("delay_min_ms").unwrap().as_deref(), Some("700"));
-        assert_eq!(s.delay_min_ms().unwrap(), 700);
+        assert_eq!(s.delay_min_ms().unwrap(), 1000); // valor antigo < 1 s sobe ao piso (P8)
         assert_eq!(s.owner_jid().unwrap().as_deref(), Some("x@s.whatsapp.net"));
         // Dono vazio (limpo pelo painel) = sem dono.
         s.set("owner_jid", "").unwrap();
@@ -736,7 +809,7 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         assert_eq!(s.roles().unwrap().len(), 1);
-        assert_eq!(s.delay_min_ms().unwrap(), 700);
+        assert_eq!(s.delay_min_ms().unwrap(), 1000); // valor antigo < 1 s sobe ao piso (P8)
         let r = s.rules().unwrap();
         assert_eq!(r.len(), 1);
         s.delete_rule(r[0].0).unwrap();
@@ -816,6 +889,33 @@ mod tests {
         assert_eq!(s.dl_timeout_s().unwrap(), 120);
         s.set("dl_timeout_s", "600").unwrap();
         assert_eq!(s.dl_timeout_s().unwrap(), 600);
+    }
+
+    #[test]
+    fn delay_pair_e_typing() {
+        let s = Store::memory().unwrap();
+        assert!(s.set_delay(500, 2000).is_err());
+        assert!(s.set_delay(3000, 2000).is_err());
+        assert!(s.set_delay(1000, 40_000).is_err());
+        s.set_delay(1500, 4000).unwrap();
+        assert_eq!(
+            (s.delay_min_ms().unwrap(), s.delay_max_ms().unwrap()),
+            (1500, 4000)
+        );
+        assert!(s.typing_on().unwrap());
+        s.set_typing_on(false).unwrap();
+        assert!(!s.typing_on().unwrap());
+        assert_eq!(s.pair_target().unwrap(), None);
+        assert!(s.set_pair("phone", "").is_err());
+        assert!(s.set_pair("phone", "12ab").is_err());
+        s.set_pair("phone", "5511999998888").unwrap();
+        assert_eq!(s.pair_target().unwrap().as_deref(), Some("5511999998888"));
+        s.set_pair("qr", "5511999998888").unwrap();
+        assert_eq!(s.pair_target().unwrap(), None);
+        assert_eq!(s.pair_phone().unwrap().as_deref(), Some("5511999998888"));
+        assert!(s.set_dl_timeout_s(5).is_err());
+        s.set_dl_timeout_s(200).unwrap();
+        assert_eq!(s.dl_timeout_s().unwrap(), 200);
     }
 
     #[test]

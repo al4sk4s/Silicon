@@ -375,14 +375,17 @@ async fn pair_requires_login_validates_phone_and_csrf() {
     let r = app
         .oneshot(post(
             "/pair",
-            "phone=5511999998888&action=save",
+            "method=phone&phone=5511999998888",
             None,
             Some(&tok),
         ))
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
-    assert_eq!(st.lock_pairing().phone.as_deref(), Some("5511999998888"));
+    assert_eq!(
+        st.store.pair_target().unwrap().as_deref(),
+        Some("5511999998888")
+    );
 }
 
 #[test]
@@ -751,7 +754,7 @@ async fn paginas_tem_csp_e_nenhum_inline() {
         "/downloader",
         "/settings",
         "/settings/geral",
-        "/settings/mensagens",
+        "/settings/tempos",
         "/settings/figurinhas",
         "/settings/monitor",
         "/appearance",
@@ -881,8 +884,8 @@ async fn ajustes_por_categoria_nao_mexem_nas_outras() {
     let r = app
         .clone()
         .oneshot(post(
-            "/settings/mensagens",
-            "delay_min_ms=9000&delay_max_ms=100",
+            "/settings/tempos",
+            "delay_min_s=9&delay_max_s=1",
             None,
             Some(&tok),
         ))
@@ -927,4 +930,31 @@ fn qr_svg_sem_estilo_inline() {
     // a CSP bloqueia `style=`; o QR precisa pintar por atributo
     let svg = pages::qr_svg("2@abc,def,ghi").unwrap();
     assert!(svg.contains("<svg") && !svg.contains("style="), "{svg}");
+}
+
+#[tokio::test]
+async fn tempos_aceita_segundos_e_recusa_fora_da_faixa() {
+    let (app, st) = app();
+    let tok = st.sessions.create();
+    for (body, ok) in [
+        ("delay_min_s=1,5&delay_max_s=4&dl_timeout_s=200", true),
+        ("delay_min_s=0.5&delay_max_s=2", false),
+        ("delay_min_s=1&delay_max_s=31", false),
+    ] {
+        let r = app
+            .clone()
+            .oneshot(post("/settings/tempos", body, None, Some(&tok)))
+            .await
+            .unwrap();
+        assert_eq!(r.status() == StatusCode::OK, ok, "{body}");
+    }
+    assert_eq!(
+        (
+            st.store.delay_min_ms().unwrap(),
+            st.store.delay_max_ms().unwrap()
+        ),
+        (1500, 4000)
+    );
+    assert_eq!(st.store.dl_timeout_s().unwrap(), 200);
+    assert!(!st.store.typing_on().unwrap());
 }

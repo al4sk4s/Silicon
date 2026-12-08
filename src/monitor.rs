@@ -4,7 +4,7 @@
 use crate::alerta::{em_silencio, formata, resumo};
 use crate::roles::Role;
 use crate::state::{AppState, local_hms, now};
-use crate::wa::{Sent, pick_delay};
+use crate::wa::Sent;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -122,9 +122,7 @@ pub async fn trata(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         st.push_event("alerta_falhou", &origem);
         return;
     };
-    let min = st.store.delay_min_ms().unwrap_or(1000);
-    let max = st.store.delay_max_ms().unwrap_or(2000);
-    tokio::time::sleep(pick_delay(min, max)).await;
+    crate::wa::pause(&st).await;
 
     let pessoas = if dest.ends_with("@g.us") {
         participantes(&ctx.client, &dest).await

@@ -45,13 +45,13 @@ pub(crate) fn pair_fragment(st: &AppState) -> String {
         }
         None if p.exhausted => {
             o += &format!(
-                "<div class=\"card row\">{}<span>O QR expirou. Use <b>Tentar de novo</b>.</span></div>",
+                "<div class=\"card row\">{}<span>O QR expirou ou a conexão parou. Use <b>Tentar de novo</b>.</span></div>",
                 badge("expirou", "warn")
             )
         }
         None if p.code.is_none() => {
             o += &format!(
-                "<div class=\"card row\">{}<span>Aguardando o WhatsApp gerar o QR…</span></div>",
+                "<div class=\"card row\">{}<span>Aguardando o WhatsApp gerar o QR ou o código…</span></div>",
                 badge("aguardando", "info")
             )
         }
@@ -65,33 +65,66 @@ pub(crate) async fn pair_state(State(st): S) -> Html<String> {
 }
 
 pub(crate) fn pair_page(st: &AppState, msg: &str) -> String {
-    let phone = st.lock_pairing().phone.clone().unwrap_or_default();
+    let method = st.store.pair_method().unwrap_or_else(|_| "qr".into());
+    let phone = st.store.pair_phone().ok().flatten().unwrap_or_default();
     let connected = st
         .status
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .connected;
+    let active = |m: &str| {
+        if method == m {
+            badge("em uso", "ok")
+        } else {
+            String::new()
+        }
+    };
     // conectado: só o estado; os controles de pareamento saem da tela
     let form = if connected {
         String::new()
     } else {
-        card(
-            "Parear",
+        let qr = card(
+            "Por QR code",
             &format!(
                 "<form class=\"stack\" method=\"post\" action=\"/pair\">{}\
-                 <div class=\"row\"><button class=\"btn btn-primary\" name=\"action\" value=\"save\">Salvar e reiniciar pareamento</button>\
-                 <button class=\"btn\" name=\"action\" value=\"retry\">Tentar de novo</button></div></form>",
+                 <p>Um QR aparece nesta página. No celular: <b>WhatsApp &gt; Aparelhos conectados &gt; \
+                 Conectar um aparelho</b> e aponte a câmera.</p>\
+                 <p class=\"hint\">O QR vale 60 s no primeiro e 20 s nos seguintes, e troca sozinho. \
+                 Bom quando você está com o celular perto da tela.</p>\
+                 <button class=\"btn btn-primary\" name=\"method\" value=\"qr\">Usar QR</button></form>",
+                active("qr")
+            ),
+        );
+        let num = card(
+            "Direto por número",
+            &format!(
+                "<form class=\"stack\" method=\"post\" action=\"/pair\">{}\
+                 <p>Informe o número do celular. A página mostra um <b>código de 8 caracteres</b>. \
+                 No celular: <b>WhatsApp &gt; Aparelhos conectados &gt; Conectar um aparelho &gt; \
+                 Conectar com número de telefone</b> e digite o código.</p>{}\
+                 <p class=\"hint\">O código vale 180 s. Não precisa de câmera, então serve quando o \
+                 celular não está perto. O número fica salvo e é usado de novo se a sessão cair.</p>\
+                 <button class=\"btn btn-primary\" name=\"method\" value=\"phone\">Usar número</button></form>",
+                active("phone"),
                 field(
-                    "Número (opcional, para parear por código)",
+                    "Número do celular",
                     "phone",
                     &input(
                         "phone",
                         &phone,
                         "placeholder=\"5511999998888\" inputmode=\"numeric\""
                     ),
-                    "Só dígitos: DDI 55 + DDD + número, sem +, espaço ou traço. Vazio = QR."
+                    "Só dígitos: DDI 55 + DDD + número, sem +, espaço ou traço."
                 )
             ),
+        );
+        format!(
+            "<div class=\"form-grid\">{qr}{num}</div>{}",
+            card(
+                "Travou ou expirou?",
+                "<form method=\"post\" action=\"/pair\"><button class=\"btn\" name=\"action\" value=\"retry\">Tentar de novo</button> \
+                 <span class=\"hint\">Reinicia o pareamento com o método em uso.</span></form>"
+            )
         )
     };
     page(
@@ -100,7 +133,11 @@ pub(crate) fn pair_page(st: &AppState, msg: &str) -> String {
         &format!(
             "{}{}<div id=\"s\" data-poll=\"/pair/state\" data-interval=\"5000\">{}</div>{form}",
             flash(msg),
-            page_header("Pareamento", "Conecte o bot ao WhatsApp.", ""),
+            page_header(
+                "Pareamento",
+                "Conecte o bot ao WhatsApp por QR code ou direto pelo número.",
+                ""
+            ),
             pair_fragment(st),
         ),
     )
@@ -124,18 +161,21 @@ pub(crate) async fn pair_post(State(st): S, Form(f): Fields) -> Response {
             .into_response();
     }
     if f.get("action").map(String::as_str) != Some("retry") {
+        let method = f.get("method").map_or("qr", |s| s.trim());
         let phone = f.get("phone").map_or("", |s| s.trim());
-        if !phone.is_empty() && !crate::valid_phone(phone) {
+        // QR sem número no formulário mantém o número já salvo
+        let phone = if phone.is_empty() && method == "qr" {
+            st.store.pair_phone().ok().flatten().unwrap_or_default()
+        } else {
+            phone.to_string()
+        };
+        if let Err(e) = st.store.set_pair(method, &phone) {
             return (
                 StatusCode::BAD_REQUEST,
-                Html(pair_page(
-                    &st,
-                    "Número inválido: só dígitos com DDI (8 a 15), ex.: 5511999998888.",
-                )),
+                Html(pair_page(&st, &format!("Não salvei: {e}."))),
             )
                 .into_response();
         }
-        st.lock_pairing().phone = (!phone.is_empty()).then(|| phone.to_string());
     }
     st.restart.notify_one();
     Html(pair_page(&st, "Reiniciando o pareamento…")).into_response()

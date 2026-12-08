@@ -54,8 +54,10 @@ Terminal, poucas dependências, sem abstração que ninguém pediu. Dependência
 motivo. Versão de `whatsapp-rust` fixada.
 
 ### P8 — Humano, não robô
-Atraso de 1–2 s antes de responder; sem rajada de mensagens; sem loop de reconexão; uma
-única instância usando a sessão.
+Atraso aleatório antes de responder, numa faixa configurável pelo dono (piso de 1 s, teto
+de 30 s; padrão 1–2,5 s), com "digitando…" enquanto espera; sem rajada de mensagens; sem
+loop de reconexão; uma única instância usando a sessão. (Emenda 2026-12-08, spec 018:
+antes era fixo em 1–2 s.)
 
 ### P9 — Licenças limpas
 Não copiar código GPL/AGPL/LGPL de outros projetos; reescrever a ideia. Conferir a licença

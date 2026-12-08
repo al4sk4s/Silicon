@@ -46,18 +46,14 @@
 ### Correção de sessão (RF7–RF8) — primeiro, antes de qualquer UX
 - **RF7** (bug A): apagar `session.db`, `-wal` e `-shm` só **depois** de o `bot` ser
   dropado/encerrado.
-- **RF8** (bug B): motivo de fim inesperado de `bot.run()` não pode derrubar o processo
-  nem reiniciar em loop: vira o mesmo estado de espera da 017 ("desconectado, aguardando
-  ação"), com o motivo no log/painel. Se a sessão está logged_out, apaga como em RF7.
+- **RF8** (bug B): se o `bot.run()` termina por logout (ou QR esgotado), o processo espera o painel (estado da 017) e a sessão morta é apagada (RF7). Fim inesperado **sem** logout continua saindo com erro: o systemd reinicia e recupera de queda longa de rede.
 
 ### Tempos (RF9–RF13)
 - **RF9**: nova categoria **Tempos** em Ajustes. Valores em segundos (decimais), texto
   humano, uma linha de explicação por item, valor padrão visível.
 - **RF10**: configuráveis **dentro do P8**: `delay_min`/`delay_max` com piso de 1 s e
   teto de 10 s, min ≤ max (rejeita 0; migra valores antigos < 1 s para 1 s). Ver pergunta 1.
-- **RF11**: "digitando…": antes de responder, `chatstate().send_composing` pelo tempo
-  proporcional ao tamanho da resposta, limitado ao delay máximo; `send_paused` depois.
-  Liga/desliga em Tempos (`typing_on`, padrão ligado).
+- **RF11**: "digitando…" (`send_composing`) enviado ao começar a espera aleatória; a própria resposta o limpa. Liga/desliga em Tempos (`typing_on`, padrão ligado). Sem `send_paused` e sem duração proporcional (fora de escopo; limite: caminhos que não respondem deixam o "digitando…" até o WhatsApp expirar).
 - **RF12**: entram também em Tempos (movidos/duplicados da tela atual, mesma chave):
   `sticker_per_min`, `dl_per_min`, `dedupe_min`, `alertas_hora`, e **`dl_timeout_s`** (ganha
   setter e tela, faixa 10–600). Cada um com explicação.
@@ -78,14 +74,17 @@
 
 ## Critérios de aceite
 - Escolher "número" no painel, reiniciar o serviço e fazer logout: continua em "número".
-- Atraso aceita 1–10 s; 0 e 0,5 são rejeitados com mensagem clara.
+- Atraso aceita 1–30 s; 0 e 0,5 são rejeitados com mensagem clara.
 - Após logout, não restam `session.db*`; `bot.run()` com fim inesperado não derruba o
   processo.
 - Com `typing_on`, o chat mostra "digitando…" antes da resposta (validação `[WA]`).
 - `cargo fmt && cargo clippy -j1 -- -D warnings && cargo test -j1` verdes.
 
-## Perguntas em aberto (precisam do dono)
-1. **P8 diz 1–2 s.** A spec deixa configurar de 1 a 10 s (nunca abaixo de 1). Emendar o P8
-   para "≥ 1 s, padrão 1–2 s", ou travar o teto em 2 s?
-2. Número no DB (RF6) ou só em env/memória? Padrão da spec: DB.
-3. Confirmar bugs A/B com teste manual de logout antes de fechar RF7/RF8.
+## Decisões do dono (2026-12-08)
+1. **P8 emendada**: o 1–2 s fixo sai; vale faixa configurável, piso 1 s, teto 30 s, padrão
+   1–2,5 s, sorteio concentrado no meio (média de dois sorteios) e "digitando…".
+4. Env `SILICON_PAIR_PHONE` só semeia o banco enquanto `pair_method` nunca foi escolhido.
+2. Número de telefone **fica no banco** (`pair_phone`).
+3. Bugs A/B: A corrigido (soltar bot e apagar `-wal`/`-shm`). B: logout com fim inesperado
+   também espera o painel; reconexão esgotada sem logout continua saindo com erro (o systemd
+   reinicia e recupera de queda longa de rede).

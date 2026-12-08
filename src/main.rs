@@ -182,7 +182,12 @@ async fn daemon(dir: &Path) -> Result<(), BoxErr> {
         Ok(_) => return Err("SILICON_PAIR_PHONE inválido: só dígitos, com DDI (8 a 15)".into()),
         Err(_) => None,
     };
-    st.lock_pairing().phone = pair;
+    // O env só semeia o banco enquanto o método nunca foi escolhido; depois manda a escolha feita no painel.
+    if let Some(p) = pair
+        && st.store.get("pair_method")?.is_none()
+    {
+        st.store.set_pair("phone", &p)?;
+    }
     let session = dir.join("session.db");
     let session = session.to_str().ok_or("caminho da sessão não é UTF-8")?;
 

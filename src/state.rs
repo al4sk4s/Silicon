@@ -39,8 +39,6 @@ pub struct Pairing {
     pub ttl: u64,
     pub at: u64,
     pub code: Option<String>,
-    /// Número (só dígitos) para pedir pair code em vez de QR.
-    pub phone: Option<String>,
     /// A lib parou de emitir QRs; só "tentar de novo" resolve.
     pub exhausted: bool,
     /// WhatsApp encerrou a sessão (logout); `wa::run` precisa apagar o `session.db` antigo
