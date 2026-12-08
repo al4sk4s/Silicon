@@ -140,14 +140,51 @@ async fn handle_chat_cmd(
         }
         (ChatCmd::Usage, _) => Some(variante(USO_C).into()),
     };
-    let res = match text {
-        None => ctx.react("✅").await,
-        Some(t) => ctx.reply(t).await,
-    };
+    let res = send_retry(|| async {
+        match &text {
+            None => ctx.react("✅").await,
+            Some(t) => ctx.reply(t.clone()).await,
+        }
+    })
+    .await;
     match res {
         Ok(r) => sent.add(r.message_id.as_str()),
-        Err(_) => st.push_event("erro_envio", chat),
+        Err(e) => {
+            st.dbg("erro_envio", &e.to_string());
+            st.push_event("erro_envio", chat);
+        }
     }
+}
+
+/// Quanto esperar antes de tentar de novo, segundo o backoff que o próprio servidor do
+/// WhatsApp informou (spec 017, RF6). Sem backoff, nenhuma mitigação automática cabe.
+fn espera_retry(backoff: Option<u32>) -> Option<Duration> {
+    backoff.map(|s| Duration::from_secs(s as u64))
+}
+
+/// `backoff` do servidor, se o erro foi um `IqError::ServerError` (único caso com esse dado).
+fn send_backoff(e: &SendError) -> Option<u32> {
+    match e {
+        SendError::Iq(IqError::ServerError { backoff, .. }) => *backoff,
+        _ => None,
+    }
+}
+
+/// Envia com `send`; se falhar com `backoff` do servidor, espera esse tempo e tenta **uma
+/// única vez** de novo (sem retry em cadeia — P8). Sem `backoff`, não tenta de novo (RF7).
+pub(crate) async fn send_retry<F, Fut>(mut send: F) -> Result<SendResult, SendError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<SendResult, SendError>>,
+{
+    let res = send().await;
+    if let Err(e) = &res
+        && let Some(wait) = espera_retry(send_backoff(e))
+    {
+        tokio::time::sleep(wait).await;
+        return send().await;
+    }
+    res
 }
 
 /// Atraso configurado antes de responder (P8).
@@ -407,9 +444,12 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     let min = st.store.delay_min_ms().unwrap_or(1000);
     let max = st.store.delay_max_ms().unwrap_or(2000);
     tokio::time::sleep(pick_delay(min, max)).await;
-    match ctx.reply(reply).await {
+    match send_retry(|| ctx.reply(reply.clone())).await {
         Ok(r) => sent.add(r.message_id.as_str()),
-        Err(_) => st.push_event("erro_envio", &chat),
+        Err(e) => {
+            st.dbg("erro_envio", &e.to_string());
+            st.push_event("erro_envio", &chat);
+        }
     }
 }
 
@@ -441,9 +481,15 @@ pub async fn run(st: Arc<AppState>, session_db: &str) -> Result<(), Box<dyn std:
                 st.restart.notified().await;
             } else {
                 // Fim sem pedido de shutdown (ex.: reconexão esgotada): erro, para o systemd reiniciar.
-                // Logout já saiu com código 2 dentro de `on_logged_out`.
                 return Err(format!("bot terminou sem pedido de shutdown: {reason:?}").into());
             }
+        }
+        if st.lock_pairing().logged_out {
+            // Sessão morta: sem isso o próximo build() reabriria o mesmo session.db e
+            // deslogaria de novo na hora (loop de reconexão que o P8 proíbe). O flag só é
+            // zerado quando o QR/código novo chega (on_qr_code/on_pair_code), pra o painel
+            // poder mostrar "sessão encerrada" durante a espera (spec 017, RF4).
+            let _ = std::fs::remove_file(session_db);
         }
         *st.client.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let mut p = st.lock_pairing();
@@ -466,7 +512,8 @@ async fn build(
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(session_db, std::fs::Permissions::from_mode(0o600))?;
     }
-    let (s_msg, s_con, s_evt, s_qr, s_pc, s_ex) = (
+    let (s_msg, s_con, s_evt, s_qr, s_pc, s_ex, s_lo) = (
+        st.clone(),
         st.clone(),
         st.clone(),
         st.clone(),
@@ -501,6 +548,7 @@ async fn build(
                 p.ttl = ttl.as_secs();
                 p.at = crate::state::now();
                 p.exhausted = false;
+                p.logged_out = false;
             }
         })
         .on_pair_code(move |code, _ttl| {
@@ -509,7 +557,9 @@ async fn build(
                 if std::io::stdout().is_terminal() {
                     println!("Código de pareamento: {code}");
                 }
-                st.lock_pairing().code = Some(code);
+                let mut p = st.lock_pairing();
+                p.code = Some(code);
+                p.logged_out = false;
             }
         })
         .on_event_for(&[EventKind::PairingQrCodesExhausted], move |_ev, _c| {
@@ -552,10 +602,15 @@ async fn build(
                 st.push_event("desconectado", "");
             }
         })
-        // Logout pelo celular: precisa de QR novo; sai com 2 para o systemd não reiniciar (P8).
-        .on_logged_out(|_| async move {
-            eprintln!("Sessão encerrada pelo WhatsApp. Pareie de novo no terminal.");
-            std::process::exit(2);
+        // Logout pelo celular: cai para o mesmo fluxo de "QRs esgotados" (sem derrubar o
+        // processo nem o painel); `wa::run` apaga a sessão velha e espera novo QR (spec 017).
+        .on_logged_out(move |_| {
+            let st = s_lo.clone();
+            async move {
+                eprintln!("Sessão encerrada pelo WhatsApp. Pareando de novo...");
+                st.lock_pairing().logged_out = true;
+                st.restart.notify_one();
+            }
         });
     if let Some(phone) = pair_phone {
         b = b.with_pair_code(PairCodeOptions {
@@ -606,6 +661,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn espera_retry_so_com_backoff() {
+        assert_eq!(espera_retry(Some(3)), Some(Duration::from_secs(3)));
+        assert_eq!(espera_retry(None), None);
+    }
+
+    #[test]
+    fn send_backoff_sem_iq_error_e_none() {
+        // `IqError::ServerError` carrega um `RejectionStanza` (stanza XML verbatim) que não
+        // dá para construir fora da lib; testamos só o caminho sem backoff (RF7).
+        assert_eq!(send_backoff(&SendError::NotLoggedIn), None);
+    }
 
     #[test]
     fn chat_cmd_parser() {

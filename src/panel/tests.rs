@@ -403,6 +403,21 @@ fn pair_fragment_shows_qr_then_expired() {
     assert!(pair_fragment(&st).contains("expirou"));
 }
 
+#[test]
+fn pair_fragment_shows_logged_out_until_new_qr() {
+    let (_, st) = app();
+    st.lock_pairing().logged_out = true;
+    assert!(pair_fragment(&st).contains("encerrou a sessão"));
+    {
+        let mut p = st.lock_pairing();
+        p.qr = Some("2@abc,def,ghi".into());
+        p.ttl = 20;
+        p.at = crate::state::now();
+        p.logged_out = false;
+    }
+    assert!(pair_fragment(&st).contains("<svg"));
+}
+
 #[tokio::test]
 async fn settings_post_saves_sticker_options() {
     let (app, st) = app();

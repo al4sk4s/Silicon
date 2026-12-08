@@ -683,13 +683,16 @@ async fn send_webp(
     s.context_info = MessageField::some(ctx.build_quote_context());
     let mut m = wa::Message::default();
     m.sticker_message = MessageField::some(with_audio(s, audio));
-    match ctx.send_message(m).await {
+    match crate::wa::send_retry(|| ctx.send_message(m.clone())).await {
         Ok(r) => {
             sent.add(r.message_id.as_str());
             let kind = if animated { "animada" } else { "estatica" };
             st.push_event(&format!("figurinha_{kind}"), chat);
         }
-        Err(_) => st.push_event("erro_envio", chat),
+        Err(e) => {
+            st.dbg("erro_envio", &e.to_string());
+            st.push_event("erro_envio", chat);
+        }
     }
     muted
 }

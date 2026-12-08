@@ -31,6 +31,12 @@ pub(crate) fn pair_fragment(st: &AppState) -> String {
         );
     }
     match p.qr.as_deref().and_then(qr_svg) {
+        None if p.logged_out => {
+            o += &format!(
+                "<div class=\"card row\">{}<span>O WhatsApp encerrou a sessão. Aguardando novo QR…</span></div>",
+                badge("sessão encerrada", "warn")
+            )
+        }
         Some(svg) => {
             let left = (p.at + p.ttl).saturating_sub(crate::state::now());
             o += &format!(

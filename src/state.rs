@@ -43,6 +43,9 @@ pub struct Pairing {
     pub phone: Option<String>,
     /// A lib parou de emitir QRs; só "tentar de novo" resolve.
     pub exhausted: bool,
+    /// WhatsApp encerrou a sessão (logout); `wa::run` precisa apagar o `session.db` antigo
+    /// antes de reparear, senão o próximo `build()` reabre credenciais já mortas (spec 017).
+    pub logged_out: bool,
 }
 
 pub struct AppState {
@@ -236,5 +239,10 @@ mod tests {
     fn local_hms_format() {
         let h = local_hms(1_700_000_000);
         assert_eq!((h.len(), &h[2..3], &h[5..6]), (8, ":", ":"));
+    }
+
+    #[test]
+    fn pairing_logged_out_default_false() {
+        assert!(!Pairing::default().logged_out);
     }
 }
