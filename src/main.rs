@@ -212,10 +212,20 @@ async fn main() -> ExitCode {
             return ExitCode::from(64);
         }
     };
-    // INFO no máximo: debug/trace da lib poderia expor conteúdo (P4).
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_timer(state::LocalClock)
+    // INFO no máximo: debug/trace da lib poderia expor conteúdo (P4). Só com
+    // SILICON_DEBUG_LIB=1 (diagnóstico pontual, nunca deixar ligado) a lib sobe para DEBUG.
+    use tracing::Level;
+    use tracing_subscriber::{filter::Targets, prelude::*};
+    let mut alvos = Targets::new().with_default(Level::INFO);
+    if std::env::var_os("SILICON_DEBUG_LIB").is_some() {
+        alvos = alvos.with_target("whatsapp_rust", Level::DEBUG);
+    }
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_timer(state::LocalClock)
+                .with_filter(alvos),
+        )
         .init();
     let res = match data_dir() {
         Ok(dir) => match cmd {
