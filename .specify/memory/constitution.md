@@ -1,7 +1,7 @@
 # Constituição do Silicon
 
-> Versão 1.1.0 · Ratificada em 2026-11-19 · Emenda 1.1.0 em 2026-11-20 · Autor: Al4sk4s
-> 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
+> Versão 1.2.0 · Ratificada em 2026-11-19 · Emenda 1.2.0 em 2026-12-08 · Autor: Al4sk4s
+> 1.2.0: P10 (diretrizes do WhatsApp). 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
 > Uma spec, plano ou código que contrarie a constituição está errado — quem muda é a
 > spec/plano/código, não a regra. Mudar regra: discutir com o dono e subir a versão
 > (MAJOR = remove/inverte · MINOR = adiciona · PATCH = só texto).
@@ -62,6 +62,12 @@ antes era fixo em 1–2 s.)
 ### P9 — Licenças limpas
 Não copiar código GPL/AGPL/LGPL de outros projetos; reescrever a ideia. Conferir a licença
 de cada dependência nova.
+
+### P10 — Diretrizes do WhatsApp
+O Silicon é cliente não oficial e os termos do WhatsApp não o permitem; o risco (perder o número)
+é aceito pelo dono. Fica proibido: mensagem em massa/difusão, mensagem iniciada a terceiros
+(exceto o alerta ao dono), ligação automática, criação automática de contas, raspagem de
+contatos e mais de uma instância por sessão. Detalhes e fontes em `docs/diretrizes-whatsapp.md`.
 
 ## Fluxo de trabalho
 Ideia → spec → plano → tarefas → implementação. Sem spec aprovada, sem código de feature.
