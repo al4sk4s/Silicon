@@ -482,7 +482,13 @@ pub async fn run(st: Arc<AppState>, session_db: &str) -> Result<(), Box<dyn std:
             );
             // Logout por outro motivo de fim também espera: sair aqui deixaria a sessão morta no
             // disco e o systemd a reabriria em loop (P8).
-            let logged_out = st.lock_pairing().logged_out;
+            // O evento de logout roda em outra task e pode chegar depois do fim do run (corrida que
+            // derrubava o processo): o motivo do término já diz se a sessão morreu.
+            let dead = is_dead_session(&reason);
+            if dead {
+                st.lock_pairing().logged_out = true;
+            }
+            let logged_out = dead || st.lock_pairing().logged_out;
             if shutdown || logged_out || st.lock_pairing().exhausted {
                 st.restart.notified().await;
             } else {
@@ -703,6 +709,21 @@ mod tests {
     }
 
     #[test]
+    fn fim_por_logout_ou_device_removed_e_sessao_morta() {
+        use whatsapp_rust::{ConflictKind, ProtocolTerminalReason as P, RunCompletionReason as R};
+        let fim = |p| R::AutoReconnectDisabled {
+            connection: None,
+            connect_error: None,
+            protocol_error: p,
+        };
+        assert!(is_dead_session(&fim(Some(P::Conflict(
+            ConflictKind::DeviceRemoved
+        )))));
+        assert!(!is_dead_session(&fim(None)));
+        assert!(!is_dead_session(&R::Stopped));
+    }
+
+    #[test]
     fn session_files_inclui_wal_e_shm() {
         assert_eq!(
             super::session_files("/d/session.db"),
@@ -726,4 +747,19 @@ mod tests {
         }
         assert_eq!(pick_delay(3000, 1000), Duration::from_millis(3000));
     }
+}
+
+/// Término por logout/remoção do aparelho (o mesmo que `on_logged_out` sinaliza, mas sem corrida).
+fn is_dead_session(r: &whatsapp_rust::RunCompletionReason) -> bool {
+    use whatsapp_rust::types::events::ConnectFailureReason as F;
+    use whatsapp_rust::{ConflictKind, ProtocolTerminalReason as P, RunCompletionReason as R};
+    matches!(
+        r,
+        R::AutoReconnectDisabled {
+            protocol_error: Some(
+                P::Conflict(ConflictKind::DeviceRemoved) | P::ConnectFailure(F::LoggedOut)
+            ),
+            ..
+        }
+    )
 }
