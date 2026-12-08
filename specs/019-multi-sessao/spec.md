@@ -29,8 +29,10 @@
 - **RF2**: lista de contas e dados **globais** (senha do painel, `bind`/HTTPS, limite da
   fila RF9) ficam num banco global; tudo o mais (papéis, regras, ignorados, alertas,
   tempos, limites, figurinha, `pair_*`, `owner_jid`) é **por conta**.
-- **RF3**: cada conta roda como task própria (`wa::run` por conta) com `AppState` e lock
-  por conta. Falha/logout de uma conta **não** derruba a outra nem o painel.
+- **RF3**: cada conta roda como task própria (`wa::run` por conta) com `AppState` próprio.
+  Logout, QR esgotado e "reiniciar conta" afetam **só** aquela conta. Fim inesperado de uma
+  conta sem logout (ex.: reconexão esgotada) **encerra o processo com erro**, como na 018
+  (o systemd reinicia as duas); o lock de instância única continua um só, na pasta de dados.
 - **RF4** (migração): na primeira subida com o layout antigo, `silicon.db`/`session.db`
   atuais são **movidos** para `data/contas/principal/` sem repareamento e sem perda
   (idempotente; backup do original antes de mover).
@@ -41,21 +43,27 @@
 ### Perfis (RF7–RF8)
 - **RF7**: cada conta tem um perfil = conjunto dos ajustes dela (figurinhas, downloads,
   tempos, limites, monitor). Todos editáveis.
-- **RF8**: presets "Em branco" e "Copiar da outra conta" servem só de ponto de partida
-  (copiam valores). Por decisão do dono, **os dois perfis começam iguais** (valores
-  atuais). Cada campo mostra o padrão, um marcador "diferente do padrão" e "voltar ao
-  padrão".
+- **RF8**: conta nova **copia os ajustes da outra** (tempos, limites, figurinha, monitor;
+  **não** copia papéis, dono, regras nem sessão), com opção "em branco". Por decisão do
+  dono, os dois perfis começam iguais. Cada campo mostra o padrão e "voltar ao padrão".
+- **RF8b** (toggle **"Liberar comandos"**): por conta, **desligado** em conta nova e
+  **ligado** na migrada. Desligado, a conta ignora tudo, exceto mensagens do dono (para ele
+  poder usar `/JID`, `/c` e configurar antes de "jogar para o ar"). O card e a página da
+  conta mostram o estado em destaque.
 
 ### Fila global (RF9)
-- **RF9**: ffmpeg e yt-dlp passam por um **limite global de tarefas simultâneas** no
-  processo (padrão 2, configurável, 1–4). As demais esperam na fila; a fila não envia
-  mensagem sozinha. Os limites por minuto continuam por conta.
+- **RF9**: downloads e extração de áudio (yt-dlp/ffmpeg do `/baixar` e `/audio`) passam por
+  um **limite global de tarefas simultâneas** no processo (padrão 2, configurável 1–4,
+  vale após reiniciar o serviço). Acima do limite, o bot responde "ocupado" como hoje (não
+  há fila que segure o pedido por minutos). Os limites por minuto continuam por conta.
+  A conversão de figurinha (ffmpeg) já é leve e fica fora do limite.
 
 ### Painel (RF10–RF13)
-- **RF10**: painel **único** (uma URL, mesma senha/LAN, P5). Página inicial = **Contas**
-  (cards: nome, número, status, perfil; Abrir / Parear / Desconectar).
-- **RF11**: dentro de uma conta, as abas atuais valem só para ela. Seletor de conta fixo
-  no topo troca de conta **mantendo a mesma aba**. Nome e cor da conta sempre visíveis.
+- **RF10**: painel **único** (um endereço, mesma senha/LAN, P5). Página inicial = **Contas**
+  (`/contas`: cards com nome, número, status, "comandos liberados"; Abrir / Reiniciar).
+- **RF11**: a conta vai **na URL** (`/c/<id>/...`), não em cookie: duas abas abertas em
+  contas diferentes nunca se misturam. Seletor fixo no topo troca de conta **mantendo a
+  mesma aba**. Nome e cor da conta sempre visíveis (barra colorida).
 - **RF12**: ações destrutivas (desconectar, restaurar padrão, remover) citam o nome da
   conta na confirmação.
 - **RF13**: textos de config em linguagem humana, com uma linha de ajuda e o padrão
@@ -110,13 +118,17 @@
 - Validação manual `[WA]`: duas contas reais lado a lado por um dia sem desconexão.
 
 ## Perguntas em aberto
-1. Onde fica `data/`? `data_dir()` (`src/main.rs:52`) decide hoje; a migração precisa
-   respeitar o caminho atual e o `deploy/silicon.service`. Confirmar no plano.
-2. Conta nova nasce "em branco" (padrões do código) ou copiando a outra? Decidir no plano.
-3. Cores: paleta fixa pequena (~6) ou livre? Proposta: paleta fixa.
-4. Reiniciar uma conta isolada (sem reiniciar o processo) no painel, ou basta reiniciar o
-   serviço? Preferência: reiniciar só a conta.
-5. `/JID self` com `owner_jid` ainda vazio: responde só o JID da conta, sem gravar nada.
+## Decisões do dono (2026-12-08)
+1. Dados no **mesmo diretório** de hoje (`SILICON_DATA_DIR`, no servidor `/var/lib/silicon`
+   via systemd); as contas ficam em `contas/<id>/` dentro dele.
+2. Conta nova **copia os ajustes da outra**, com o toggle "Liberar comandos" **desligado**
+   até o dono ligar (RF8/RF8b).
+3. Cores: **paleta fixa de 6**.
+4. **Reiniciar só uma conta** pelo painel: sim.
+5. `/JID self` com `owner_jid` vazio: só responde o JID da conta, **sem gravar nada**.
+
+## Perguntas em aberto
+- (nenhuma)
 
 ## Conferência com a constituição (v1.2.0)
 - **Conflito de texto, não de regra (emenda 1.3.0 aplicada)**: "O que é o Silicon" diz "grupo pequeno de
