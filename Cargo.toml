@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 # Fixada por rev completo (lib pré-1.0, API muda). NUNCA ativar features `voip*` nem `test-support`.
-whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "eeb24dab3d095029c6b510a93a45ce3969e68145" }
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f94f5012904cbf09b5df88d9ebb18cd7ae146c12" }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal", "time", "process", "io-util", "sync"] }
 axum = { version = "=0.8.9", features = ["multipart"] }
 # Sem `bundled`: a lib já traz libsqlite3-sys.
