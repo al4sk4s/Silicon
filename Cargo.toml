@@ -29,6 +29,5 @@ libc = "0.2"
 # Spec 003: regras editáveis (regex, tempo linear) e texto sem acento. MIT/Apache-2.0.
 regex = "1.13.1"
 unicode-normalization = "0.1.26"
-
-[dev-dependencies]
+# Spec 019: o painel encaminha a requisição ao roteador da conta (`oneshot`). Já era dev-dependency.
 tower = { version = "0.5", features = ["util"] }

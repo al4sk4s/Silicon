@@ -51,6 +51,41 @@ fn nav_item(ic: &str, label: &str, href: &str, active: bool) -> String {
     )
 }
 
+/// Chips de troca de conta; trocam mantendo a mesma aba (a conta vai na URL, spec 019).
+fn seletor(st: &AppState, title: &str) -> String {
+    let tab = NAV
+        .iter()
+        .find(|n| n.2 == title)
+        .map(|n| n.3)
+        .or_else(|| NAV_FOOT.iter().find(|n| n.1 == title).map(|n| n.2))
+        .unwrap_or("/");
+    let mut o = String::from("<nav class=\"acct-switch\" aria-label=\"Contas\">");
+    for (c, _) in st.shared.lista() {
+        let on = c.id == st.conta.id;
+        o += &format!(
+            "<a class=\"acct-chip acct-{}{}\" href=\"/c/{}{tab}\"{}>{}</a>",
+            esc(&c.cor),
+            if on { " active" } else { "" },
+            esc(&c.id),
+            if on { " aria-current=\"true\"" } else { "" },
+            esc(&c.nome)
+        );
+    }
+    o + "<a class=\"acct-chip\" href=\"/contas\">Contas</a></nav>"
+}
+
+/// Tela sem conta escolhida (lista de contas): sem sidebar.
+pub(crate) fn page_contas(body: &str) -> String {
+    format!(
+        "{head}<body><div class=\"main solo\"><header class=\"topbar\">\
+         <h1 class=\"topbar-title\">Contas</h1><div class=\"spacer\"></div>\
+         <form class=\"inline\" method=\"post\" action=\"/logout\"><button class=\"btn btn-ghost btn-sm\">{out}<span>Sair</span></button></form></header>\
+         <main class=\"content\">{body}</main></div>{TAIL}",
+        head = head("Contas"),
+        out = icon("logout"),
+    )
+}
+
 /// Página completa. `title` também escolhe o item ativo da sidebar.
 pub(crate) fn page(st: &AppState, title: &str, body: &str) -> String {
     let mut nav = String::new();
@@ -82,15 +117,15 @@ pub(crate) fn page(st: &AppState, title: &str, body: &str) -> String {
         status_dot("bad", "Desconectado")
     };
     format!(
-        "{head}<body><div class=\"app\">\
+        "{head}<body><div class=\"app acct-{cor}\">\
          <aside class=\"sidebar\" id=\"sidebar\"><div class=\"brand\">{logo}<span class=\"label\">Silicon</span></div>\
          <nav class=\"nav\" aria-label=\"Principal\">{nav}</nav>\
          <div class=\"sidebar-foot\">{foot}\
          <button type=\"button\" class=\"nav-item\" id=\"sidebar-toggle\" data-tip=\"Recolher\" aria-label=\"Recolher ou expandir a barra lateral\">{panel}<span class=\"label\">Recolher</span></button></div></aside>\
          <div class=\"backdrop\" id=\"backdrop\"></div>\
-         <div class=\"main\"><header class=\"topbar\">\
+         <div class=\"main\"><div class=\"acct-bar\"></div><header class=\"topbar\">\
          <button type=\"button\" class=\"icon-btn\" id=\"menu-btn\" aria-label=\"Abrir menu\">{menu}</button>\
-         <h1 class=\"topbar-title\">{t}</h1>{status}<div class=\"spacer\"></div>\
+         <h1 class=\"topbar-title\">{t}</h1><span class=\"acct-name\">{conta}</span>{status}{seletor}<div class=\"spacer\"></div>\
          <form class=\"inline\" method=\"post\" action=\"/logout\"><button class=\"btn btn-ghost btn-sm\">{out}<span>Sair</span></button></form></header>\
          <main class=\"content\">{body}</main></div></div>{TAIL}",
         head = head(title),
@@ -99,6 +134,9 @@ pub(crate) fn page(st: &AppState, title: &str, body: &str) -> String {
         menu = icon("menu"),
         out = icon("logout"),
         t = esc(title),
+        cor = esc(&st.conta.cor),
+        conta = esc(&st.conta.nome),
+        seletor = seletor(st, title),
     )
 }
 

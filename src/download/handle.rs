@@ -300,7 +300,7 @@ pub async fn handle(
     if !ytdlp::ok() {
         return fail(DlError::Missing).await;
     }
-    let Ok(_permit) = st.dl_sem.try_acquire() else {
+    let Ok(_permit) = st.shared.heavy.try_acquire() else {
         return fail(DlError::Busy).await;
     };
     let Ok(tmp) = tempfile::tempdir() else {
@@ -422,7 +422,7 @@ async fn doc_flow(
             d.mimetype.as_deref().unwrap_or("")
         ),
     );
-    let Ok(_permit) = st.dl_sem.try_acquire() else {
+    let Ok(_permit) = st.shared.heavy.try_acquire() else {
         return fail(DlError::Busy).await;
     };
     let Ok(tmp) = tempfile::tempdir() else {

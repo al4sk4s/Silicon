@@ -49,6 +49,7 @@ O bot segue regras que valem para o projeto inteiro (veja a
 | [004 Downloader](specs/004-downloader/spec.md) · [009 Fotos e plataformas](specs/009-fotos-e-mais-plataformas/spec.md) | `/baixar` |
 | [005 Pareamento](specs/005-painel-pareamento/spec.md) · [010 Redesign](specs/010-redesign-painel/spec.md) | painel |
 | [006 Release](specs/006-release/spec.md) · [008 Ajuda e bio](specs/008-ajuda-e-bio/spec.md) | binários, `/help`, `/updatedc` |
+| [019 Multi-sessão](specs/019-multi-sessao/spec.md) | até 2 contas (painel em `/contas`), `/JID`; dados em `$SILICON_DATA_DIR/contas/<id>/` (a instalação atual migra sozinha para "principal") |
 
 ## 🛠️ Stack
 

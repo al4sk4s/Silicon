@@ -175,7 +175,7 @@ pub(crate) async fn dl_test(State(st): S, Path(name): Path<String>) -> Response 
     let Some((plat, _, url)) = plat_of(&name) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(_permit) = st.dl_sem.try_acquire() else {
+    let Ok(_permit) = st.shared.heavy.try_acquire() else {
         return dl_reply(&st, StatusCode::OK, "Ocupado, tente de novo.");
     };
     let ok = match tempfile::tempdir() {

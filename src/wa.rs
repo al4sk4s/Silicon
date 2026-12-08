@@ -344,6 +344,23 @@ pub fn pick_delay(min: u64, max: u64) -> Duration {
     Duration::from_millis((r.random_range(min..=max) + r.random_range(min..=max)) / 2)
 }
 
+const USO_JID: &str = "Uso: /JID self (esta conta) | chat (este chat) | group (este grupo)";
+
+/// Texto do `/JID self|chat|group`. Só devolve identificadores; nunca lista participantes.
+fn jid_reply(ctx: &MessageContext, arg: &str) -> String {
+    let chat = ctx.info.source.chat.to_string();
+    match arg.to_lowercase().as_str() {
+        "self" => match ctx.client.pn() {
+            Some(j) => format!("JID desta conta: {j}"),
+            None => "Não sei o JID desta conta agora.".into(),
+        },
+        "chat" => format!("JID deste chat: {chat}"),
+        "group" if chat.ends_with("@g.us") => format!("JID do grupo: {chat}"),
+        "group" => "Aqui não é um grupo; use /JID chat.".into(),
+        _ => USO_JID.into(),
+    }
+}
+
 async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     let src = &ctx.info.source;
     let chat = src.chat.to_string();
@@ -371,7 +388,13 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
             }
             return;
         }
-        Action::Command { admin } => (admin, false),
+        Action::Command { admin } => {
+            // Spec 019: conta com "Liberar comandos" desligado só atende o dono.
+            if !admin && !st.store.commands_on().unwrap_or(true) {
+                return;
+            }
+            (admin, false)
+        }
         Action::Owner => (true, true),
     };
     // Eco das nossas próprias respostas.
@@ -392,6 +415,14 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     if admin && let Some(c) = parse_chat_cmd(text) {
         pause_for(&st, &ctx).await;
         handle_chat_cmd(&ctx, &st, &sent, &chat, c).await;
+        return;
+    }
+    // `/JID` (spec 019): só o dono; de qualquer outro, silêncio (não revela que o comando existe).
+    if let Some(arg) = crate::help::parse_jid(text) {
+        if admin {
+            pause_for(&st, &ctx).await;
+            say(&ctx, &sent, &jid_reply(&ctx, arg)).await;
+        }
         return;
     }
     if owner_only
@@ -643,6 +674,21 @@ async fn build(
     Ok(b.build().await?)
 }
 
+/// Término por logout/remoção do aparelho (o mesmo que `on_logged_out` sinaliza, mas sem corrida).
+fn is_dead_session(r: &whatsapp_rust::RunCompletionReason) -> bool {
+    use whatsapp_rust::types::events::ConnectFailureReason as F;
+    use whatsapp_rust::{ConflictKind, ProtocolTerminalReason as P, RunCompletionReason as R};
+    matches!(
+        r,
+        R::AutoReconnectDisabled {
+            protocol_error: Some(
+                P::Conflict(ConflictKind::DeviceRemoved) | P::ConnectFailure(F::LoggedOut)
+            ),
+            ..
+        }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -747,19 +793,4 @@ mod tests {
         }
         assert_eq!(pick_delay(3000, 1000), Duration::from_millis(3000));
     }
-}
-
-/// Término por logout/remoção do aparelho (o mesmo que `on_logged_out` sinaliza, mas sem corrida).
-fn is_dead_session(r: &whatsapp_rust::RunCompletionReason) -> bool {
-    use whatsapp_rust::types::events::ConnectFailureReason as F;
-    use whatsapp_rust::{ConflictKind, ProtocolTerminalReason as P, RunCompletionReason as R};
-    matches!(
-        r,
-        R::AutoReconnectDisabled {
-            protocol_error: Some(
-                P::Conflict(ConflictKind::DeviceRemoved) | P::ConnectFailure(F::LoggedOut)
-            ),
-            ..
-        }
-    )
 }

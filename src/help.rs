@@ -80,6 +80,14 @@ pub const CMDS: &[Cmd] = &[
         in_bio: false,
     },
     Cmd {
+        name: "jid",
+        alias: &[],
+        short: "mostra o JID da conta, do chat ou do grupo",
+        long: "Só o dono. */JID self* = esta conta; */JID chat* = este chat; */JID group* = este grupo.",
+        owner_only: true,
+        in_bio: false,
+    },
+    Cmd {
         name: "updatedc",
         alias: &[],
         short: "atualiza a descrição do grupo",
@@ -121,6 +129,14 @@ pub fn parse_cmd(text: &str) -> Option<&str> {
         .iter()
         .any(|c| first.eq_ignore_ascii_case(c))
         .then_some(rest.trim())
+}
+
+/// `/jid` (sem caixa). Some(argumento) se for o comando.
+pub fn parse_jid(text: &str) -> Option<&str> {
+    let t = text.trim_start();
+    let end = t.find(char::is_whitespace).unwrap_or(t.len());
+    let (first, rest) = t.split_at(end);
+    first.eq_ignore_ascii_case("/jid").then_some(rest.trim())
 }
 
 pub fn parse_updatedc(text: &str) -> bool {
@@ -200,6 +216,18 @@ mod tests {
         assert_eq!(parse_cmd("/comandos"), Some(""));
         assert_eq!(parse_cmd("/helpme"), None);
         assert!(parse_updatedc("/UpdateDC") && !parse_updatedc("/updatedcx"));
+        assert_eq!(parse_jid("/JID group"), Some("group"));
+        assert_eq!(parse_jid("/jid"), Some(""));
+        assert_eq!(parse_jid("/jidx"), None);
+    }
+
+    #[test]
+    fn jid_e_comandos_do_dono_nao_vazam_para_comuns() {
+        let comum = help_text("", false);
+        assert!(!comum.contains("/jid") && !comum.contains("/JID") && !comum.contains("Dono"));
+        assert!(!help_text("jid", false).contains("self"));
+        assert!(help_text("", true).contains("/jid"));
+        assert!(!bio_text().contains("jid"));
     }
 
     #[test]

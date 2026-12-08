@@ -2,6 +2,7 @@
 mod alerts;
 mod chats;
 mod contacts;
+mod contas;
 mod dashboard;
 mod debug;
 mod downloader;
@@ -11,6 +12,7 @@ mod settings;
 pub(crate) use alerts::*;
 pub(crate) use chats::*;
 pub(crate) use contacts::*;
+pub(crate) use contas::*;
 pub(crate) use dashboard::*;
 pub(crate) use debug::*;
 pub(crate) use downloader::*;

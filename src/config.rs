@@ -170,6 +170,34 @@ impl Store {
         Ok(())
     }
 
+    pub fn remove(&self, key: &str) -> Result<()> {
+        self.conn()
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
+    /// Cópia consistente do banco inteiro (inclui o que ainda está no WAL).
+    pub fn copia_para(&self, destino: &Path) -> Result<()> {
+        let d = destino.to_str().ok_or("caminho não é UTF-8")?;
+        self.conn().execute("VACUUM INTO ?1", params![d])?;
+        Ok(())
+    }
+
+    /// "Liberar comandos" da conta (spec 019): desligado = só o dono é atendido. Ausente = ligado,
+    /// para o banco antigo continuar respondendo; conta nova grava 0 ao nascer.
+    pub fn commands_on(&self) -> Result<bool> {
+        Ok(self.get("commands_on")?.as_deref() != Some("0"))
+    }
+
+    pub fn set_commands_on(&self, on: bool) -> Result<()> {
+        self.set("commands_on", if on { "1" } else { "0" })
+    }
+
+    /// Tarefas pesadas (download/áudio) ao mesmo tempo no processo todo, 1 a 4 (padrão 2).
+    pub fn heavy_max(&self) -> Result<usize> {
+        Ok(self.get_u64("heavy_max", 2)?.clamp(1, 4) as usize)
+    }
+
     // valor ausente ou inválido cai no padrão
     fn get_u64(&self, key: &str, default: u64) -> Result<u64> {
         Ok(self

@@ -42,7 +42,7 @@ pub(crate) fn setup_page(msg: &str) -> String {
 
 /// Cria a sessão do painel e devolve o redirect com o cookie.
 pub(crate) fn start_session(st: &AppState) -> Response {
-    let token = st.sessions.create();
+    let token = st.shared.sessions.create();
     let secure = if st.https { "; Secure" } else { "" };
     let cookie = format!(
         "silicon_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200{secure}"
@@ -56,7 +56,7 @@ pub(crate) fn start_session(st: &AppState) -> Response {
 }
 
 pub(crate) fn has_password(st: &AppState) -> bool {
-    matches!(st.store.password_hash(), Ok(Some(h)) if !h.is_empty())
+    matches!(st.pw_store().password_hash(), Ok(Some(h)) if !h.is_empty())
 }
 
 pub(crate) async fn login_post(
@@ -65,11 +65,11 @@ pub(crate) async fn login_post(
     Form(f): Fields,
 ) -> Response {
     let ip: IpAddr = addr.ip();
-    let hash = match st.store.password_hash() {
+    let hash = match st.pw_store().password_hash() {
         Ok(Some(h)) if !h.is_empty() => h,
         _ => return first_password(&st, ip, &f),
     };
-    if st.limiter.blocked(ip, Instant::now()) {
+    if st.shared.limiter.blocked(ip, Instant::now()) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             Html(login_page("Muitas tentativas. Tente mais tarde.")),
@@ -78,14 +78,14 @@ pub(crate) async fn login_post(
     }
     let pw = f.get("password").map_or("", String::as_str);
     if !verify_password(&hash, pw) {
-        st.limiter.fail(ip, Instant::now());
+        st.shared.limiter.fail(ip, Instant::now());
         return (
             StatusCode::UNAUTHORIZED,
             Html(login_page("Senha incorreta.")),
         )
             .into_response();
     }
-    st.limiter.success(ip);
+    st.shared.limiter.success(ip);
     start_session(&st)
 }
 
@@ -108,7 +108,11 @@ pub(crate) fn first_password(st: &AppState, ip: IpAddr, f: &HashMap<String, Stri
     }
     let saved = crate::auth::hash_password(pw)
         .map_err(|e| e.to_string())
-        .and_then(|h| st.store.set("password_hash", &h).map_err(|e| e.to_string()));
+        .and_then(|h| {
+            st.pw_store()
+                .set("password_hash", &h)
+                .map_err(|e| e.to_string())
+        });
     match saved {
         Ok(()) => start_session(st),
         Err(_) => fail(
@@ -120,7 +124,7 @@ pub(crate) fn first_password(st: &AppState, ip: IpAddr, f: &HashMap<String, Stri
 
 pub(crate) async fn logout(State(st): S, headers: HeaderMap) -> Response {
     if let Some(t) = cookie_token(&headers) {
-        st.sessions.remove(&t);
+        st.shared.sessions.remove(&t);
     }
     let mut r = redirect("/login");
     r.headers_mut().insert(

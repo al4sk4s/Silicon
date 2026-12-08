@@ -1,9 +1,10 @@
 //! Estado compartilhado entre o painel e o bot (só metadados: nunca conteúdo, P4).
 use crate::auth::{RateLimiter, Sessions};
 use crate::config::Store;
+use crate::contas::Conta;
 use crate::roles::ChatRoles;
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_EVENTS: usize = 200;
@@ -46,20 +47,68 @@ pub struct Pairing {
     pub logged_out: bool,
 }
 
+/// Pedido do painel ao supervisor (`main.rs`), que sobe/derruba as tasks das contas.
+#[derive(Debug)]
+pub enum Pedido {
+    Criar {
+        nome: String,
+        cor: String,
+        resp: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
+    Remover {
+        id: String,
+        resp: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
+}
+
+/// O que as contas dividem: login do painel, banco global, limite de tarefas pesadas e a lista de contas.
+pub struct Shared {
+    /// Senha, bind e lista de contas. `None` só nos testes (a senha fica no store da conta).
+    pub global: Option<Store>,
+    pub sessions: Sessions,
+    pub limiter: RateLimiter,
+    /// Downloads/áudio simultâneos no processo todo (spec 019, RF9).
+    pub heavy: tokio::sync::Semaphore,
+    pub contas: RwLock<Vec<(Conta, Weak<AppState>)>>,
+    pub pedidos: Option<tokio::sync::mpsc::UnboundedSender<Pedido>>,
+}
+
+impl Shared {
+    pub fn new(
+        global: Option<Store>,
+        heavy: usize,
+        pedidos: Option<tokio::sync::mpsc::UnboundedSender<Pedido>>,
+    ) -> Arc<Self> {
+        Arc::new(Shared {
+            global,
+            sessions: Sessions::new(std::time::Duration::from_secs(12 * 3600)),
+            limiter: RateLimiter::new(),
+            heavy: tokio::sync::Semaphore::new(heavy),
+            contas: Default::default(),
+            pedidos,
+        })
+    }
+
+    /// Contas na ordem da lista, com o estado vivo (se ainda existir).
+    pub fn lista(&self) -> Vec<(Conta, Option<Arc<AppState>>)> {
+        let v = self.contas.read().unwrap_or_else(|e| e.into_inner());
+        v.iter().map(|(c, w)| (c.clone(), w.upgrade())).collect()
+    }
+}
+
 pub struct AppState {
+    pub shared: Arc<Shared>,
+    /// Esta conta (nome e cor para o painel).
+    pub conta: Conta,
     pub pairing: Mutex<Pairing>,
     /// Painel pede para refazer a sessão de pareamento.
     pub restart: tokio::sync::Notify,
     pub store: Store,
     pub roles: ChatRoles,
-    pub sessions: Sessions,
-    pub limiter: RateLimiter,
     /// Limite de figurinhas por chat (spec 002).
     pub sticker_limit: crate::stickers::limit::Limiter,
     /// Limite de downloads por chat (spec 004).
     pub dl_limit: crate::stickers::limit::Limiter,
-    /// No máximo 1 download simultâneo (RF11).
-    pub dl_sem: tokio::sync::Semaphore,
     pub status: Mutex<Status>,
     pub events: Mutex<VecDeque<Event>>,
     /// Anel de diagnóstico mostrado em /debug (só memória).
@@ -122,17 +171,33 @@ pub fn now() -> u64 {
 }
 
 impl AppState {
+    /// Conta avulsa, com tudo próprio (testes).
+    #[cfg(test)]
     pub fn new(store: Store, roles: ChatRoles, https: bool) -> Self {
+        let c = Conta {
+            id: "principal".into(),
+            nome: "Principal".into(),
+            cor: "azul".into(),
+        };
+        Self::com(Shared::new(None, 2, None), c, store, roles, https)
+    }
+
+    pub fn com(
+        shared: Arc<Shared>,
+        conta: Conta,
+        store: Store,
+        roles: ChatRoles,
+        https: bool,
+    ) -> Self {
         let st = AppState {
+            shared,
+            conta,
             store,
             roles,
-            sessions: Sessions::new(std::time::Duration::from_secs(12 * 3600)),
-            limiter: RateLimiter::new(),
             sticker_limit: Default::default(),
             pairing: Mutex::default(),
             restart: Default::default(),
             dl_limit: Default::default(),
-            dl_sem: tokio::sync::Semaphore::new(1),
             status: Mutex::default(),
             events: Mutex::default(),
             debug: Mutex::default(),
@@ -177,6 +242,11 @@ impl AppState {
         let d = crate::detector::Detector::novo(&regras, &ign)?;
         *self.detector.write().unwrap_or_else(|e| e.into_inner()) = std::sync::Arc::new(d);
         Ok(())
+    }
+
+    /// Onde está a senha do painel: o banco global (ou o da própria conta, nos testes).
+    pub fn pw_store(&self) -> &Store {
+        self.shared.global.as_ref().unwrap_or(&self.store)
     }
 
     pub fn lock_pairing(&self) -> std::sync::MutexGuard<'_, Pairing> {

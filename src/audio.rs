@@ -225,7 +225,7 @@ pub async fn handle(
             return fail(AudioErr::Dl(DlError::Missing)).await;
         }
     }
-    let Ok(_permit) = st.dl_sem.try_acquire() else {
+    let Ok(_permit) = st.shared.heavy.try_acquire() else {
         return fail(AudioErr::Dl(DlError::Busy)).await;
     };
     let Ok(tmp) = tempfile::tempdir() else {

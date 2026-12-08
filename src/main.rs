@@ -2,11 +2,13 @@ mod alerta;
 mod audio;
 mod auth;
 mod config;
+mod contas;
 mod detector;
 mod dispatch;
 mod docs;
 mod download;
 mod help;
+mod hub;
 mod lock;
 mod metrics;
 mod monitor;
@@ -19,12 +21,10 @@ mod wa;
 use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use sha2::{Digest, Sha256};
-use state::AppState;
 use std::error::Error;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
 
 type BoxErr = Box<dyn Error>;
@@ -134,9 +134,10 @@ async fn daemon(dir: &Path) -> Result<(), BoxErr> {
     // Duas bibliotecas de cripto no processo dariam panic no TLS; fixa a ring.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let _lock = lock::acquire(&dir.join("silicon.lock"))?;
-    let store = config::Store::open(&dir.join("silicon.db"))?;
-    let has_pw = store.password_hash()?.is_some();
-    let configured = store.bind()?;
+    // Banco global (senha, bind, lista de contas); cada conta tem o seu em `contas/<id>/`.
+    let global = config::Store::open(&dir.join("silicon.db"))?;
+    let has_pw = global.password_hash()?.is_some();
+    let configured = global.bind()?;
     let bind = panel::effective_bind(&configured, has_pw);
     if bind != configured {
         warn!("sem senha do painel: forçando loopback ({bind}); use `silicon set-password`");
@@ -144,22 +145,36 @@ async fn daemon(dir: &Path) -> Result<(), BoxErr> {
     let https = !panel::is_loopback(&bind);
     let addr: SocketAddr = bind.parse()?;
 
-    let roles = Arc::new(RwLock::new(Default::default()));
-    let st = Arc::new(AppState::new(store, roles, https));
-    st.reload_roles()?;
-    // Retenção do histórico de alertas (spec 003, RF6): na partida e a cada hora.
-    let purga = st.clone();
-    tokio::spawn(async move {
-        let mut t = tokio::time::interval(std::time::Duration::from_secs(3600));
-        loop {
-            t.tick().await; // o 1º tick é imediato: cobre a partida
-            let dias = purga.store.retencao_dias().unwrap_or(7);
-            let _ = purga.store.purge_alerts(dias, state::now());
-        }
-    });
-    let app: IntoMakeServiceWithConnectInfo<_, SocketAddr> =
-        panel::router(st.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let contas = contas::migra_legado(dir, &global)?;
+    let heavy = global.heavy_max()?;
+    let (pedidos_tx, pedidos_rx) = tokio::sync::mpsc::unbounded_channel();
+    let shared = state::Shared::new(Some(global), heavy, Some(pedidos_tx));
+    let rotas: panel::Rotas = Default::default();
+    let (fatal_tx, mut fatal_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
+    let pair = match std::env::var("SILICON_PAIR_PHONE") {
+        Ok(p) if valid_phone(&p) => Some(p),
+        Ok(_) => return Err("SILICON_PAIR_PHONE inválido: só dígitos, com DDI (8 a 15)".into()),
+        Err(_) => None,
+    };
+    let hub = hub::Hub::new(
+        dir.to_path_buf(),
+        shared,
+        rotas.clone(),
+        https,
+        pair,
+        fatal_tx,
+    );
+    stickers::check::probe().await;
+    download::ytdlp::probe().await;
+    download::gallery::probe().await;
+    for c in contas {
+        hub.sobe(c)?;
+    }
+    tokio::spawn(hub.clone().atende(pedidos_rx));
+
+    let app: IntoMakeServiceWithConnectInfo<_, SocketAddr> =
+        panel::entrada(rotas).into_make_service_with_connect_info::<SocketAddr>();
     let serve = async {
         if https {
             let (cert, key) = ensure_cert(dir)?;
@@ -177,28 +192,10 @@ async fn daemon(dir: &Path) -> Result<(), BoxErr> {
         Ok::<(), BoxErr>(())
     };
 
-    let pair = match std::env::var("SILICON_PAIR_PHONE") {
-        Ok(p) if valid_phone(&p) => Some(p),
-        Ok(_) => return Err("SILICON_PAIR_PHONE inválido: só dígitos, com DDI (8 a 15)".into()),
-        Err(_) => None,
-    };
-    // O env só semeia o banco enquanto o método nunca foi escolhido; depois manda a escolha feita no painel.
-    if let Some(p) = pair
-        && st.store.get("pair_method")?.is_none()
-    {
-        st.store.set_pair("phone", &p)?;
-    }
-    let session = dir.join("session.db");
-    let session = session.to_str().ok_or("caminho da sessão não é UTF-8")?;
-
-    stickers::check::probe().await;
-    download::ytdlp::probe().await;
-    download::gallery::probe().await;
-
-    // Qualquer lado que terminar encerra o processo; wa::run Ok = shutdown pedido.
+    // O painel caindo, ou qualquer conta terminando sem logout, encerra o processo.
     tokio::select! {
         r = serve => r,
-        r = wa::run(st.clone(), session) => r,
+        Some(e) = fatal_rx.recv() => Err(e.into()),
     }
 }
 

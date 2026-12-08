@@ -21,6 +21,84 @@ fn app() -> (Router, Arc<AppState>) {
     (router(st.clone()).layer(MockConnectInfo(addr)), st)
 }
 
+#[test]
+fn reescreve_poe_prefixo_so_onde_deve() {
+    let h = r#"<a href="/chats">x</a><form action="/rules"><a href="/assets/v/a.css"><a href="/contas"><a href="/c/b/chats"><div data-poll="/pair/state"><a href="https://x/y">"#;
+    let r = reescreve(h, "/c/a");
+    assert!(r.contains(r#"href="/c/a/chats""#) && r.contains(r#"action="/c/a/rules""#));
+    assert!(r.contains(r#"data-poll="/c/a/pair/state""#));
+    assert!(r.contains(r#"href="/assets/v/a.css""#) && r.contains(r#"href="/contas""#));
+    assert!(r.contains(r#"href="/c/b/chats""#) && r.contains(r#"href="https://x/y""#));
+    assert_eq!(prefixa_local("/chats", "/c/a"), "/c/a/chats");
+    assert_eq!(prefixa_local("/login", "/c/a"), "/login");
+}
+
+#[tokio::test]
+async fn entrada_isola_contas_por_prefixo() {
+    let (r, _) = app();
+    let rotas: Rotas = Arc::new(RwLock::new(vec![("principal".into(), r)]));
+    let e = entrada(rotas).layer(MockConnectInfo(
+        "127.0.0.1:5555".parse::<SocketAddr>().unwrap(),
+    ));
+    // raiz e conta desconhecida levam à tela de Contas
+    for uri in ["/", "/c/nada/", "/chats"] {
+        let r = e
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.headers()[header::LOCATION], "/contas", "{uri}");
+    }
+    // sem sessão, a página da conta manda para o login global (sem prefixo)
+    let r = e
+        .clone()
+        .oneshot(
+            Request::get("/c/principal/chats")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.headers()[header::LOCATION], "/login");
+    // o login funciona pela entrada, e a página da conta sai com os links prefixados
+    let r = e
+        .clone()
+        .oneshot(
+            Request::post("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("origin", "http://localhost")
+                .header("host", "localhost")
+                .body(Body::from("password=segredo"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let ck = r.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let r = e
+        .oneshot(
+            Request::get("/c/principal/chats")
+                .header("cookie", ck)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let b = axum::body::to_bytes(r.into_body(), 1 << 22).await.unwrap();
+    let h = String::from_utf8_lossy(&b);
+    assert!(
+        h.contains(r#"href="/c/principal/contacts""#)
+            && h.contains(r#"action="/c/principal/chats""#),
+        "{h}"
+    );
+}
+
 fn post(uri: &str, body: &str, origin: Option<&str>, cookie: Option<&str>) -> Request<Body> {
     let mut b = Request::post(uri)
         .header("host", "localhost")
@@ -141,7 +219,7 @@ fn normalize_phone_cases() {
 #[tokio::test]
 async fn contacts_validation_and_remove() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let r = app
         .clone()
         .oneshot(
@@ -205,7 +283,7 @@ async fn contacts_validation_and_remove() {
 #[tokio::test]
 async fn chats_post_csrf_and_save() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let body = "jid=a%40g.us&role=comando&name=Grupo";
     let r = app
         .clone()
@@ -235,7 +313,7 @@ async fn chats_post_csrf_and_save() {
 #[tokio::test]
 async fn settings_post_saves_sticker_sound() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let base = "delay_min_ms=1000&delay_max_ms=2000&owner_jid=&sticker_per_min=3";
     let r = app
         .clone()
@@ -330,7 +408,7 @@ async fn metrics_exige_login_e_mostra_ram() {
     };
     let r = app.clone().oneshot(get(None)).await.unwrap();
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let r = app.oneshot(get(Some(&tok))).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
@@ -354,7 +432,7 @@ async fn pair_requires_login_validates_phone_and_csrf() {
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     // o JS da página detecta este redirect (fetch.redirected) e recarrega
     assert_eq!(r.headers()[header::LOCATION], "/login");
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let r = app
         .clone()
         .oneshot(post("/pair", "phone=abc", None, Some(&tok)))
@@ -424,7 +502,7 @@ fn pair_fragment_shows_logged_out_until_new_qr() {
 #[tokio::test]
 async fn settings_post_saves_sticker_options() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let base = "delay_min_ms=1000&delay_max_ms=2000&owner_jid=";
     let r = app
         .clone()
@@ -494,7 +572,7 @@ async fn rules_alerts_auth_csrf_e_fluxo() {
         let r = app.clone().oneshot(get(u, None)).await.unwrap();
         assert_eq!(r.status(), StatusCode::SEE_OTHER);
     }
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let r = app
         .clone()
         .oneshot(post(
@@ -586,7 +664,7 @@ async fn rules_alerts_auth_csrf_e_fluxo() {
 #[tokio::test]
 async fn settings_monitor_valida_e_grava() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let base = "delay_min_ms=1000&delay_max_ms=2000&sticker_per_min=3&dedupe_min=15&alertas_hora=5&retencao_dias=3";
     let r = app
         .clone()
@@ -622,7 +700,7 @@ async fn settings_monitor_valida_e_grava() {
 #[tokio::test]
 async fn dl_limit_validates_and_saves() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     for bad in ["0", "11", "x"] {
         let r = app
             .clone()
@@ -658,7 +736,7 @@ fn dl_page_without_cookie_and_bad_upload() {
 async fn debug_page_lists_and_escapes() {
     let (app, st) = app();
     st.dbg("baixar_erro_x", "<b>oi</b>");
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     let r = app.oneshot(get("/debug", Some(&tok))).await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
@@ -742,7 +820,7 @@ async fn assets_publicos_sem_sessao_e_versionados() {
 #[tokio::test]
 async fn paginas_tem_csp_e_nenhum_inline() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     for uri in [
         "/",
         "/chats",
@@ -810,7 +888,7 @@ async fn rotas_novas_exigem_login() {
 #[tokio::test]
 async fn todo_post_recusa_origem_errada() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     for uri in [
         "/chats",
         "/contacts",
@@ -836,7 +914,7 @@ async fn todo_post_recusa_origem_errada() {
 #[tokio::test]
 async fn ajustes_por_categoria_nao_mexem_nas_outras() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     st.store
         .set("owner_jid", "5511999990000@s.whatsapp.net")
         .unwrap();
@@ -911,7 +989,7 @@ async fn ajustes_por_categoria_nao_mexem_nas_outras() {
 #[tokio::test]
 async fn nomes_de_chat_e_contato_sao_escapados() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     st.store
         .set_role("1@g.us", Role::Comando, Some("<script>alert(1)</script>"))
         .unwrap();
@@ -935,7 +1013,7 @@ fn qr_svg_sem_estilo_inline() {
 #[tokio::test]
 async fn tempos_aceita_segundos_e_recusa_fora_da_faixa() {
     let (app, st) = app();
-    let tok = st.sessions.create();
+    let tok = st.shared.sessions.create();
     for (body, ok) in [
         ("delay_min_s=1,5&delay_max_s=4&dl_timeout_s=200", true),
         ("delay_min_s=0.5&delay_max_s=2", false),

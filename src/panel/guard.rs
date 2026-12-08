@@ -35,7 +35,7 @@ pub(crate) async fn guard(State(st): S, req: Request, next: Next) -> Response {
         ) {
         (StatusCode::FORBIDDEN, "origem não permitida").into_response()
     } else if req.uri().path() != "/login"
-        && !cookie_token(req.headers()).is_some_and(|t| st.sessions.valid(&t))
+        && !cookie_token(req.headers()).is_some_and(|t| st.shared.sessions.valid(&t))
     {
         redirect("/login")
     } else {
