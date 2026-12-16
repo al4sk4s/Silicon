@@ -361,6 +361,45 @@ fn jid_reply(ctx: &MessageContext, arg: &str) -> String {
     }
 }
 
+/// Registra (só JID, conta e motivo, nunca o texto) um comando `/...` ignorado. Em grupo só quando
+/// o motivo é o toggle: grupo sem papel é o normal e não vira log.
+fn diag_cmd(st: &AppState, ctx: &MessageContext, chat: &str, motivo: &str) {
+    let cmd = ctx
+        .message
+        .text_content()
+        .or_else(|| ctx.message.get_caption())
+        .is_some_and(|t| t.starts_with('/'));
+    if cmd
+        && !ctx.info.source.is_from_me
+        && (!chat.ends_with("@g.us") || motivo.starts_with("liberar"))
+    {
+        st.dbg(
+            "comando_ignorado",
+            &format!("{chat} conta={} motivo={motivo}", st.conta.id),
+        );
+    }
+}
+
+/// Assume o comando (id da mensagem) para esta conta; `false` = outra conta ou reentrega já cuidou.
+async fn assume(st: &AppState, ctx: &MessageContext) -> bool {
+    // O número do dono (alt) espera um pouco para o bot, se estiver no chat, assumir primeiro.
+    // shortcut: se o bot atrasar mais que o `pause`, as duas respondem; aumente a espera se ocorrer.
+    if ctx.info.source.is_from_me {
+        pause(st).await;
+    }
+    let id = ctx.info.id.as_str();
+    match st.shared.claim(id, &st.conta.id) {
+        Ok(()) => true,
+        Err((dona, seg)) => {
+            st.dbg(
+                "comando_duplicado",
+                &format!("{id} conta={} dona={dona} +{seg}s", st.conta.id),
+            );
+            false
+        }
+    }
+}
+
 async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     let src = &ctx.info.source;
     let chat = src.chat.to_string();
@@ -379,7 +418,10 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     );
     // `owner_only`: dono em chat sem papel (spec 004) só dispara figurinha e `/c`.
     let (admin, owner_only) = match action {
-        Action::Drop => return,
+        Action::Drop => {
+            diag_cmd(&st, &ctx, &chat, "sem_papel_ou_alerta");
+            return;
+        }
         Action::Monitor => {
             // Spec 003: lê em silêncio; só o monitor envia, e só ao chat `alerta`.
             // Mensagem nossa (is_from_me/eco) nunca vira alerta.
@@ -391,6 +433,7 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         Action::Command { admin } => {
             // Spec 019: conta com "Liberar comandos" desligado só atende o dono.
             if !admin && !st.store.commands_on().unwrap_or(true) {
+                diag_cmd(&st, &ctx, &chat, "liberar_comandos_desligado");
                 return;
             }
             (admin, false)
@@ -413,13 +456,16 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         return;
     }
     if admin && let Some(c) = parse_chat_cmd(text) {
+        if !assume(&st, &ctx).await {
+            return;
+        }
         pause_for(&st, &ctx).await;
         handle_chat_cmd(&ctx, &st, &sent, &chat, c).await;
         return;
     }
     // `/JID` (spec 019): só o dono; de qualquer outro, silêncio (não revela que o comando existe).
     if let Some(arg) = crate::help::parse_jid(text) {
-        if admin {
+        if admin && assume(&st, &ctx).await {
             pause_for(&st, &ctx).await;
             say(&ctx, &sent, &jid_reply(&ctx, arg)).await;
         }
@@ -431,6 +477,11 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         && crate::download::handle::parse_cmd(text).is_none()
         && crate::audio::parse_cmd(text).is_none()
     {
+        return;
+    }
+    // Antes de qualquer pausa/"digitando": a conta que perde fica calada. Comando desconhecido
+    // também assume, mas ninguém responde mesmo.
+    if !assume(&st, &ctx).await {
         return;
     }
     st.push_event("comando", &chat);

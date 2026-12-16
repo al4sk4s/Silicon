@@ -82,6 +82,11 @@
   nem cita que existem; só quando o dono pede aparecem. A bio (`/updatedc`) nunca lista
   comandos de dono. A tabela `CMDS.owner_only` já filtra hoje; a spec exige **conferir e
   cobrir com teste**, não reescrever.
+- **RF18** (anti-duplicidade, emenda): um comando (mesmo id de mensagem) é respondido por **uma
+  só conta**, mesmo que as duas estejam no chat ou que o servidor reentregue a mensagem. Vale a
+  primeira que assume; a conta do dono (mensagem `is_from_me`) espera uma pausa antes, para o bot
+  ter prioridade. Fica só em memória (30 min); reiniciar o serviço zera. O motivo aparece no log
+  `comando_duplicado` (id, conta, dona, segundos).
 
 ## Não funcionais
 - P1/P2: papéis e whitelist valem **por conta**; chat sem papel numa conta continua mudo

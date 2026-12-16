@@ -71,9 +71,34 @@ pub struct Shared {
     pub heavy: tokio::sync::Semaphore,
     pub contas: RwLock<Vec<(Conta, Weak<AppState>)>>,
     pub pedidos: Option<tokio::sync::mpsc::UnboundedSender<Pedido>>,
+    /// Comandos já assumidos: id da mensagem -> (quando, conta). Evita 2 contas (ou uma reentrega)
+    /// responderem o mesmo comando. shortcut: só em memória, zera ao reiniciar; basta para um processo só.
+    claims: Mutex<HashMap<String, (std::time::Instant, String)>>,
 }
 
+const CLAIM_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 impl Shared {
+    /// `Ok` se esta conta assume o comando; `Err((dona, segundos))` se outra (ou ela mesma antes) já assumiu.
+    pub fn claim(&self, id: &str, conta: &str) -> Result<(), (String, u64)> {
+        self.claim_at(id, conta, std::time::Instant::now())
+    }
+
+    fn claim_at(
+        &self,
+        id: &str,
+        conta: &str,
+        now: std::time::Instant,
+    ) -> Result<(), (String, u64)> {
+        let mut m = self.claims.lock().unwrap_or_else(|e| e.into_inner());
+        m.retain(|_, (t, _)| now.duration_since(*t) < CLAIM_TTL);
+        if let Some((t, c)) = m.get(id) {
+            return Err((c.clone(), now.duration_since(*t).as_secs()));
+        }
+        m.insert(id.into(), (now, conta.into()));
+        Ok(())
+    }
+
     pub fn new(
         global: Option<Store>,
         heavy: usize,
@@ -86,6 +111,7 @@ impl Shared {
             heavy: tokio::sync::Semaphore::new(heavy),
             contas: Default::default(),
             pedidos,
+            claims: Default::default(),
         })
     }
 
@@ -301,6 +327,17 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claim_primeira_ganha_e_expira() {
+        let sh = Shared::new(None, 1, None);
+        let t0 = std::time::Instant::now();
+        assert!(sh.claim_at("m1", "bot", t0).is_ok());
+        assert_eq!(sh.claim_at("m1", "alt", t0).unwrap_err().0, "bot");
+        assert!(sh.claim_at("m2", "alt", t0).is_ok());
+        let tarde = t0 + CLAIM_TTL + std::time::Duration::from_secs(1);
+        assert!(sh.claim_at("m1", "alt", tarde).is_ok());
+    }
+
     use super::*;
 
     #[test]
