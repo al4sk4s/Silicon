@@ -380,6 +380,13 @@ fn diag_cmd(st: &AppState, ctx: &MessageContext, chat: &str, motivo: &str) {
     }
 }
 
+fn is_edit(m: &whatsapp_rust::waproto::whatsapp::Message) -> bool {
+    m.edited_message.is_set()
+        || m.protocol_message
+            .as_option()
+            .is_some_and(|p| p.edited_message.is_set())
+}
+
 /// Assume o comando (id da mensagem) para esta conta; `false` = outra conta ou reentrega já cuidou.
 async fn assume(st: &AppState, ctx: &MessageContext) -> bool {
     // O número do dono (alt) espera um pouco para o bot, se estiver no chat, assumir primeiro.
@@ -389,7 +396,16 @@ async fn assume(st: &AppState, ctx: &MessageContext) -> bool {
     }
     let id = ctx.info.id.as_str();
     match st.shared.claim(id, &st.conta.id) {
-        Ok(()) => true,
+        Ok(()) => {
+            st.dbg(
+                "comando_assumido",
+                &format!(
+                    "{id} conta={} from_me={}",
+                    st.conta.id, ctx.info.source.is_from_me
+                ),
+            );
+            true
+        }
         Err((dona, seg)) => {
             st.dbg(
                 "comando_duplicado",
@@ -407,6 +423,12 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     let alt = src.sender_alt.as_ref().map(|j| j.to_string());
     // Só o JID e o horário, para a lista do painel (não é parse).
     st.note_recent(&chat);
+    // Mensagem editada chega com id novo e `text_content` a desembrulha: sem isso, editar a
+    // legenda de um `/figurinha` dispararia o comando de novo.
+    if is_edit(&ctx.message) {
+        st.dbg("edicao_ignorada", &format!("{chat} conta={}", st.conta.id));
+        return;
+    }
     let owner = st.store.owner_jid().ok().flatten();
     let action = decide(
         &st.roles,
@@ -742,6 +764,17 @@ fn is_dead_session(r: &whatsapp_rust::RunCompletionReason) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edicao_e_detectada() {
+        use whatsapp_rust::waproto::whatsapp as wa;
+        let mut m = wa::Message::default();
+        assert!(!is_edit(&m));
+        m.edited_message = whatsapp_rust::waproto::protobuf::MessageField::some(
+            wa::message::FutureProofMessage::default(),
+        );
+        assert!(is_edit(&m));
+    }
+
     #[test]
     fn comandos_e_ajuda_ou_c() {
         assert_eq!(parse_chat_cmd("/comandos allow"), Some(ChatCmd::Allow));

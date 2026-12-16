@@ -40,8 +40,18 @@ pub(crate) fn chats_page(st: &AppState, msg: &str) -> String {
             btn("Liberar", "primary", "")
         ),
     );
+    // Conta nova nasce com "Liberar comandos" desligado: sem este aviso, chats `comando` ficam mudos.
+    let aviso = if !st.store.commands_on().unwrap_or(true)
+        && roles.values().any(|r| *r == Role::Comando)
+    {
+        flash(
+            "Comandos desligados nesta conta: chats com papel comando só atendem o dono. Ligue em Contas.",
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "{}{}{}<div class=\"list\" id=\"chat-list\">{list}</div>{add}",
+        "{aviso}{}{}{}<div class=\"list\" id=\"chat-list\">{list}</div>{add}",
         flash(msg),
         page_header("Chats", "Quem pode usar o bot e com qual papel.", ""),
         search("#chat-list", "Buscar grupo ou contato…"),

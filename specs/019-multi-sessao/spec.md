@@ -87,6 +87,9 @@
   primeira que assume; a conta do dono (mensagem `is_from_me`) espera uma pausa antes, para o bot
   ter prioridade. Fica só em memória (30 min); reiniciar o serviço zera. O motivo aparece no log
   `comando_duplicado` (id, conta, dona, segundos).
+- **RF19**: mensagem **editada** não dispara comando (chega com id novo; ignorada, log `edicao_ignorada`).
+- **RF20**: a tela Chats avisa quando "Liberar comandos" está desligado e há chat com papel `comando`
+  (o default de conta nova continua desligado, RF8b).
 
 ## Não funcionais
 - P1/P2: papéis e whitelist valem **por conta**; chat sem papel numa conta continua mudo
