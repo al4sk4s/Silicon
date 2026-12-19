@@ -74,6 +74,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/pair", get(pair_get).post(pair_post))
         .route("/pair/state", get(pair_state))
         .route("/metrics", get(metrics_get))
+        .route("/memoria", get(memoria_get).post(memoria_post))
         .route("/rules", get(rules_get).post(rules_post))
         .route("/alerts", get(alerts_get))
         .route("/debug", get(debug_get))

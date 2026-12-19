@@ -114,6 +114,8 @@ pub const CMDS: &[Cmd] = &[
                • Resposta curta, com humor quando couber.\n\
                • Só o texto da pergunta vai à Anthropic e gasta do limite da assinatura do dono; evite dados sensíveis.\n\
                • Só responde se o dono ligou a IA da conta no painel (Contas), e só em chat liberado.\n\
+               • Nos grupos, guarda só termos, apelidos e assuntos (nunca frases) para entender as piadas; o dono apaga ou desliga no painel (Memória).\n\
+               • Só responde com texto: não executa nem baixa nada.\n\
                • Exemplo: _claude quanto é 17 vezes 6?_",
         owner_only: false,
         in_bio: true,
@@ -131,7 +133,7 @@ pub const NOVIDADES: &[&str] = &[
     "/audio: só o som de links, vídeos e áudios (MP3)",
     "Links do Twitter/X no /baixar e no /audio",
     "/b como atalho do /baixar",
-    "claude + pergunta: resposta curta com humor (o dono liga no painel)",
+    "claude + pergunta: resposta curta com humor, que entende as piadas do grupo (o dono liga no painel)",
 ];
 
 const GITHUB: &str = "https://github.com/al4sk4s/Silicon";

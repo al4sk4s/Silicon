@@ -2,11 +2,12 @@
 use crate::panel::*;
 
 /// (grupo, ícone, título/página, href). O título da página marca o item ativo.
-const NAV: [(&str, &str, &str, &str); 8] = [
+const NAV: [(&str, &str, &str, &str); 9] = [
     ("Overview", "home", "Dashboard", "/"),
     ("Gerenciamento", "chat", "Chats", "/chats"),
     ("Gerenciamento", "users", "Contatos", "/contacts"),
     ("Automação", "rules", "Regras", "/rules"),
+    ("Automação", "users", "Memória", "/memoria"),
     ("Automação", "bell", "Alertas", "/alerts"),
     ("Sistema", "bug", "Debug", "/debug"),
     ("Sistema", "qr", "Pareamento", "/pair"),

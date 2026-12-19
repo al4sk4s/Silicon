@@ -85,6 +85,7 @@ impl Hub {
                 let Some(st) = purga.upgrade() else { break };
                 let dias = st.store.retencao_dias().unwrap_or(7);
                 let _ = st.store.purge_alerts(dias, now());
+                let _ = st.store.mem_purga(now() as i64);
             }
         });
         let session = pasta

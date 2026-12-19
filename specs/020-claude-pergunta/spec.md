@@ -18,12 +18,12 @@ com humor quando couber, citando a mensagem.
   antes de gastar tokens ou mostrar "digitando".
 - RF5 **Mudança 2026-12-19 (dono):** ativação **por conta, pelo painel** (Contas → "Ligar IA" /
   "Desligar IA"), **desligada por padrão** e não herdada por conta nova. Sem comando de chat
-  (`/claude` não existe mais). Ligar mostra o aviso de custo/privacidade. Guardado em `settings`
+  (`/claude` não existe mais; a memória da 021 também só no painel). Ligar mostra o aviso de custo/privacidade. Guardado em `settings`
   (`ia_on`) da conta. Só a conta com a IA ligada reconhece o gatilho e faz `assume`; com duas
   contas ligadas no mesmo grupo vale a regra de sempre (`Shared::claim`, uma só responde).
 - RF6 Sem Claude Code instalado e logado para o usuário do serviço (`claude auth status`): `on` avisa "indisponível" e nada é chamado.
 - RF7 Uma pergunta = no máximo uma chamada, sem retry nem troca de modelo.
-- RF8 Envia só o texto após o prefixo (sem autor, JID, citação, dados do grupo). Nada de
+- RF8 Envia só o texto após o prefixo (sem autor, JID, citação, dados do grupo), **exceto o bloco de dados da spec 021 (memória por chat)**. Nada de
   pergunta, resposta, corpo de erro ou chave em log, banco, painel ou memória.
 - RF9 Limites: 1.000 caracteres na pergunta (acima: aviso curto, sem chamada), 3 por
   chat/minuto (`Limiter` próprio; 2º aviso em silêncio), 1 chamada simultânea por conta,
@@ -46,7 +46,7 @@ Emenda 1.4.0: gatilho sem barra em chat `comando` e envio de texto a serviço ex
 O serviço roda como `silicon` (sem shell, `ProtectHome`), então o `claude` do dono em `~/.local/bin` não serve e a credencial dele (`0600`) não pode ser copiada (o token de renovação gira). **Validado pelo dono em 2026-12-19, sem token:** `sudo install -m755 "$(readlink -f ~/.local/bin/claude)" /usr/local/bin/claude` e `sudo -u silicon -H env HOME=/var/lib/silicon claude auth login` (login no navegador; fica em `/var/lib/silicon/.claude`). Atualizou o `claude` do dono → repetir o `install`. Ligar/desligar: painel, Contas, botão da conta. Revogar tudo: `sudo -u silicon -H env HOME=/var/lib/silicon claude auth logout` e reiniciar.
 
 ## Não faz
-Histórico, ferramentas, imagens, painel de IA, resposta em grupo sem ativação.
+Histórico (a memória por chat é a spec 021), ferramentas, imagens, painel de IA, resposta em grupo sem ativação.
 
 ## Testes
 Locais, sem internet, com resposta simulada (ver `plan.md`). Testes [WA] e de API real,

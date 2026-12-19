@@ -12,7 +12,7 @@ pub enum Action {
 }
 
 /// Tira o sufixo de dispositivo (`user:80@lid` -> `user@lid`) para comparar o dono.
-fn bare(jid: &str) -> String {
+pub(crate) fn bare(jid: &str) -> String {
     match jid.split_once('@') {
         Some((u, d)) => format!("{}@{d}", u.split(':').next().unwrap_or(u)),
         None => jid.to_string(),

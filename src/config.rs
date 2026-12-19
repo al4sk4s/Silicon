@@ -28,6 +28,18 @@ CREATE TABLE ignore(id INTEGER PRIMARY KEY, padrao TEXT NOT NULL);
 CREATE TABLE alert_log(ts INTEGER NOT NULL, regra TEXT NOT NULL, resumo TEXT NOT NULL);
 ";
 
+// Spec 021: memória por chat (só termos, apelidos e assuntos; nenhum texto bruto, JID ou número).
+const SCHEMA_V3: &str = "
+CREATE TABLE mem_chat(gid TEXT PRIMARY KEY, sal TEXT NOT NULL, off INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE mem_pessoa(gid TEXT NOT NULL, pid TEXT NOT NULL, apelido TEXT NOT NULL,
+  tom TEXT NOT NULL DEFAULT '', excl INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(gid,pid));
+CREATE TABLE mem_ref(gid TEXT NOT NULL, termo TEXT NOT NULL, rotulo TEXT, explicita INTEGER NOT NULL,
+  ts INTEGER NOT NULL, PRIMARY KEY(gid,termo));
+CREATE TABLE mem_assunto(id INTEGER PRIMARY KEY, gid TEXT NOT NULL, termos TEXT NOT NULL,
+  hits INTEGER NOT NULL, ts INTEGER NOT NULL);
+CREATE TABLE mem_veto(gid TEXT NOT NULL, termo TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(gid,termo));
+";
+
 // "HH:MM" válido (00:00..23:59)
 fn hhmm_valido(s: &str) -> bool {
     let Some((h, m)) = s.split_once(':') else {
@@ -74,6 +86,12 @@ impl Store {
             tx.execute_batch("PRAGMA user_version = 2")?;
             tx.commit()?;
         }
+        if version < 3 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(SCHEMA_V3)?;
+            tx.execute_batch("PRAGMA user_version = 3")?;
+            tx.commit()?;
+        }
         let s = Store(Mutex::new(conn));
         s.migr_016()?;
         Ok(s)
@@ -101,7 +119,7 @@ impl Store {
         self.set("migr_016", "1")
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 

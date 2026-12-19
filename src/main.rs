@@ -11,6 +11,7 @@ mod help;
 mod hub;
 mod ia;
 mod lock;
+mod memoria;
 mod metrics;
 mod monitor;
 mod panel;

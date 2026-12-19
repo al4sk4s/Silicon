@@ -138,6 +138,8 @@ pub struct AppState {
     /// Spec 020: limite de perguntas à IA por chat e uma chamada por vez nesta conta.
     pub ia_limit: crate::stickers::limit::Limiter,
     pub ia_busy: tokio::sync::Semaphore,
+    /// Spec 021: memória por chat em RAM (segmentos e candidatos); perdida ao reiniciar de propósito.
+    pub mem: Mutex<crate::memoria::Ram>,
     pub status: Mutex<Status>,
     pub events: Mutex<VecDeque<Event>>,
     /// Anel de diagnóstico mostrado em /debug (só memória).
@@ -229,6 +231,7 @@ impl AppState {
             dl_limit: Default::default(),
             ia_limit: Default::default(),
             ia_busy: tokio::sync::Semaphore::new(1),
+            mem: Mutex::default(),
             status: Mutex::default(),
             events: Mutex::default(),
             debug: Mutex::default(),

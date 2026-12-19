@@ -552,6 +552,23 @@ async fn settings_post_saves_sticker_options() {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
+#[test]
+fn memoria_lista_so_grupo_comando_e_escapa() {
+    let (_, st) = app();
+    st.roles.write().unwrap().extend([
+        ("1@g.us".to_string(), Role::Comando),
+        ("2@g.us".to_string(), Role::Monitorado),
+    ]);
+    st.store
+        .mem_ref_set("1@g.us", "xerex", Some("elgato"), true, 1)
+        .unwrap();
+    let h = pages::memoria_page(&st, "1@g.us", "");
+    assert!(h.contains("1@g.us") && !h.contains("2@g.us"));
+    assert!(h.contains("xerex = Elgato") && h.contains("avise você mesmo"));
+    // grupo sem papel comando não abre detalhe
+    assert!(!pages::memoria_page(&st, "2@g.us", "").contains("Detalhe do grupo"));
+}
+
 fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
     let mut b = Request::get(uri).header("host", "localhost");
     if let Some(c) = cookie {

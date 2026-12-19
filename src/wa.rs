@@ -417,7 +417,14 @@ async fn assume(st: &AppState, ctx: &MessageContext) -> bool {
 }
 
 /// Spec 020: gatilho `claude ...`. Silêncio se não for o gatilho ou a IA estiver desligada no chat.
-async fn ia_flow(st: &AppState, sent: &Sent, ctx: &MessageContext, chat: &str, text: &str) {
+async fn ia_flow(
+    st: &AppState,
+    sent: &Sent,
+    ctx: &MessageContext,
+    chat: &str,
+    text: &str,
+    who: &str,
+) {
     use crate::ia::{MAX_Q, PER_MIN, Trigger};
     use crate::stickers::limit::Verdict;
     let trig = crate::ia::parse(text);
@@ -439,6 +446,11 @@ async fn ia_flow(st: &AppState, sent: &Sent, ctx: &MessageContext, chat: &str, t
             return say(ctx, sent, crate::ia::EXEMPLO).await;
         }
     };
+    // Spec 021, anti-jailbreak: pergunta com cara de ataque é recusada aqui, sem chamar a IA.
+    if crate::ia::suspeita(q) {
+        pause_for(st, ctx).await;
+        return say(ctx, sent, crate::ia::RECUSA).await;
+    }
     match st.ia_limit.check(chat, std::time::Instant::now(), PER_MIN) {
         Verdict::Allow => {}
         Verdict::DenyFirst => {
@@ -456,7 +468,15 @@ async fn ia_flow(st: &AppState, sent: &Sent, ctx: &MessageContext, chat: &str, t
     };
     pause_for(st, ctx).await;
     // Sem registrar pergunta, resposta ou erro (spec 020 RF8).
-    let r = crate::ia::ask(q)
+    // Spec 021: contexto da memória do grupo; qualquer falha = pergunta pura, como antes.
+    let mem = if chat.ends_with("@g.us") {
+        let ram = st.mem.lock().unwrap_or_else(|e| e.into_inner());
+        crate::memoria::contexto(&st.store, &ram, chat, who, q, crate::state::now())
+    } else {
+        None
+    };
+    let q = crate::memoria::sanea_pergunta(q);
+    let r = crate::ia::ask(&q, mem.as_deref())
         .await
         .unwrap_or_else(|e| e.reply().to_string());
     say(ctx, sent, &r).await;
@@ -523,7 +543,31 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     if !text.starts_with('/') {
         // Spec 020: `claude pergunta` sem barra; só texto da própria mensagem, só em chat `comando`.
         if !owner_only && let Some(t) = ctx.message.text_content() {
-            ia_flow(&st, &sent, &ctx, &chat, t).await;
+            // Spec 021: identidade só pelo JID sem sufixo de dispositivo; prefere o `@lid`.
+            let who = crate::dispatch::bare(
+                alt.as_deref()
+                    .filter(|a| a.ends_with("@lid") && !sender.ends_with("@lid"))
+                    .unwrap_or(&sender),
+            );
+            // Observa (RF1): grupo `comando`, IA ligada, sem ser pergunta ao bot. O texto só é lido aqui.
+            if chat.ends_with("@g.us")
+                && st.store.ia_on()
+                && crate::ia::parse(t) == crate::ia::Trigger::None
+            {
+                let mut ram = st.mem.lock().unwrap_or_else(|e| e.into_inner());
+                // Erro de banco = silêncio: a memória nunca atrapalha o bot.
+                let _ = crate::memoria::observa(
+                    &st.store,
+                    &mut ram,
+                    &chat,
+                    ctx.info.id.as_str(),
+                    &who,
+                    &ctx.info.push_name,
+                    t,
+                    crate::state::now(),
+                );
+            }
+            ia_flow(&st, &sent, &ctx, &chat, t, &who).await;
         }
         return;
     }
