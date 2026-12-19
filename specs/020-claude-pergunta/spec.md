@@ -43,7 +43,7 @@ Emenda 1.4.0: gatilho sem barra em chat `comando` e envio de texto a serviço ex
 (Anthropic) só em chat ligado pelo dono. P1/P2/P4 mantidos.
 
 ## Ativar / desativar
-Instalar o Claude Code e logar **como o usuário do serviço** (`sudo -u silicon -H claude`; em servidor sem navegador, `claude setup-token` e `CLAUDE_CODE_OAUTH_TOKEN` num drop-in fora do git — não verificado). Ligar/desligar: painel, Contas, botão da conta. Revogar tudo: `claude /logout` do usuário do serviço (ou remover o token) e reiniciar.
+O serviço roda como `silicon` (sem shell, `ProtectHome`), então o `claude` do dono em `~/.local/bin` não serve. Verificado em 2026-12-19: copiar o binário para `/usr/local/bin/claude` e gerar um token com `claude setup-token` (como o dono), posto em `CLAUDE_CODE_OAUTH_TOKEN` num drop-in (`sudo systemctl edit silicon`, fora do git). `claude auth status` com o token reporta logado (não valida o token). Ligar/desligar: painel, Contas, botão da conta. Revogar tudo: `claude /logout` do usuário do serviço (ou remover o token) e reiniciar.
 
 ## Não faz
 Histórico, ferramentas, imagens, painel de IA, resposta em grupo sem ativação.

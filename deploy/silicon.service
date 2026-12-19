@@ -9,7 +9,8 @@ StartLimitBurst=5
 [Service]
 User=silicon
 Environment=SILICON_DATA_DIR=/var/lib/silicon
-# Spec 020 (opcional): `claude` no PATH e logado como o usuário silicon (sudo -u silicon -H claude).
+# Spec 020 (opcional): `claude` em /usr/local/bin e o token da assinatura num drop-in fora do git:
+#   claude setup-token (como o dono)  →  sudo systemctl edit silicon  →  [Service] Environment=CLAUDE_CODE_OAUTH_TOKEN=...
 # Cria /var/lib/silicon gravável só pelo usuário silicon (sessão = credencial).
 StateDirectory=silicon
 StateDirectoryMode=0700
