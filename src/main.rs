@@ -9,6 +9,7 @@ mod docs;
 mod download;
 mod help;
 mod hub;
+mod ia;
 mod lock;
 mod metrics;
 mod monitor;

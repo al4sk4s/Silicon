@@ -18,7 +18,7 @@ d'água do TikTok.
   um status (ok / falhou / sem cookie).
 
 ## Requisitos funcionais
-- RF1 Comando `/baixar` (aliases `/dl`, `/download`). Só em chats com papel `comando`.
+- RF1 Comando `/baixar` (aliases `/b`, `/dl`, `/download`; `/b` adicionado na emenda de 2026-12-19). Só em chats com papel `comando`.
 - RF2 Fonte do link: argumento do comando **ou** primeira URL da mensagem **citada**.
   Sem link → uma linha de uso.
 - RF3 Plataformas aceitas: TikTok (`tiktok.com`, `vm.tiktok.com`, `vt.tiktok.com`) e

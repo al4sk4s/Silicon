@@ -9,6 +9,8 @@ StartLimitBurst=5
 [Service]
 User=silicon
 Environment=SILICON_DATA_DIR=/var/lib/silicon
+# Spec 020 (opcional): chave da IA em um drop-in fora do git, nunca aqui:
+#   sudo systemctl edit silicon  →  [Service]\nEnvironment=ANTHROPIC_API_KEY=...
 # Cria /var/lib/silicon gravável só pelo usuário silicon (sessão = credencial).
 StateDirectory=silicon
 StateDirectoryMode=0700

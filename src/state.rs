@@ -135,6 +135,9 @@ pub struct AppState {
     pub sticker_limit: crate::stickers::limit::Limiter,
     /// Limite de downloads por chat (spec 004).
     pub dl_limit: crate::stickers::limit::Limiter,
+    /// Spec 020: limite de perguntas à IA por chat e uma chamada por vez nesta conta.
+    pub ia_limit: crate::stickers::limit::Limiter,
+    pub ia_busy: tokio::sync::Semaphore,
     pub status: Mutex<Status>,
     pub events: Mutex<VecDeque<Event>>,
     /// Anel de diagnóstico mostrado em /debug (só memória).
@@ -224,6 +227,8 @@ impl AppState {
             pairing: Mutex::default(),
             restart: Default::default(),
             dl_limit: Default::default(),
+            ia_limit: Default::default(),
+            ia_busy: tokio::sync::Semaphore::new(1),
             status: Mutex::default(),
             events: Mutex::default(),
             debug: Mutex::default(),

@@ -416,6 +416,52 @@ async fn assume(st: &AppState, ctx: &MessageContext) -> bool {
     }
 }
 
+/// Spec 020: gatilho `claude ...`. Silêncio se não for o gatilho ou a IA estiver desligada no chat.
+async fn ia_flow(st: &AppState, sent: &Sent, ctx: &MessageContext, chat: &str, text: &str) {
+    use crate::ia::{MAX_Q, PER_MIN, Trigger};
+    use crate::stickers::limit::Verdict;
+    let trig = crate::ia::parse(text);
+    if trig == Trigger::None || !st.store.ia_on(chat) {
+        return;
+    }
+    if !assume(st, ctx).await {
+        return;
+    }
+    st.push_event("claude", chat);
+    let q = match trig {
+        Trigger::Pergunta(q) if q.chars().count() <= MAX_Q => q,
+        Trigger::Pergunta(_) => {
+            pause_for(st, ctx).await;
+            return say(ctx, sent, "Pergunta grande demais (máx. 1.000 caracteres).").await;
+        }
+        _ => {
+            pause_for(st, ctx).await;
+            return say(ctx, sent, crate::ia::EXEMPLO).await;
+        }
+    };
+    match st.ia_limit.check(chat, std::time::Instant::now(), PER_MIN) {
+        Verdict::Allow => {}
+        Verdict::DenyFirst => {
+            return say(ctx, sent, "Calma, muitas perguntas. Tente daqui a pouco.").await;
+        }
+        Verdict::DenySilent => return,
+    }
+    let Ok(_vez) = st.ia_busy.try_acquire() else {
+        return say(
+            ctx,
+            sent,
+            "Ainda respondendo outra pergunta. Tente daqui a pouco.",
+        )
+        .await;
+    };
+    pause_for(st, ctx).await;
+    // Sem registrar pergunta, resposta ou erro (spec 020 RF8).
+    let r = crate::ia::ask(q)
+        .await
+        .unwrap_or_else(|e| e.reply().to_string());
+    say(ctx, sent, &r).await;
+}
+
 async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
     let src = &ctx.info.source;
     let chat = src.chat.to_string();
@@ -475,6 +521,37 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         return;
     };
     if !text.starts_with('/') {
+        // Spec 020: `claude pergunta` sem barra; só texto da própria mensagem, só em chat `comando`.
+        if !owner_only && let Some(t) = ctx.message.text_content() {
+            ia_flow(&st, &sent, &ctx, &chat, t).await;
+        }
+        return;
+    }
+    if !owner_only
+        && admin
+        && let Some(c) = crate::ia::parse_cmd(text)
+    {
+        if !assume(&st, &ctx).await {
+            return;
+        }
+        pause_for(&st, &ctx).await;
+        let t = match c {
+            crate::ia::IaCmd::On if std::env::var("ANTHROPIC_API_KEY").is_err() => {
+                crate::ia::IaErr::SemChave.reply()
+            }
+            crate::ia::IaCmd::On => match st.store.set_ia_on(&chat, true) {
+                Ok(()) => crate::ia::AVISO_ON,
+                Err(_) => variante(SALVAR),
+            },
+            crate::ia::IaCmd::Off => match st.store.set_ia_on(&chat, false) {
+                Ok(()) => "IA desligada neste chat.",
+                Err(_) => variante(SALVAR),
+            },
+            crate::ia::IaCmd::Status if st.store.ia_on(&chat) => "IA: ligada neste chat.",
+            crate::ia::IaCmd::Status => "IA: desligada neste chat.",
+            crate::ia::IaCmd::Uso => "Uso: /claude on | off | status",
+        };
+        say(&ctx, &sent, t).await;
         return;
     }
     if admin && let Some(c) = parse_chat_cmd(text) {

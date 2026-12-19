@@ -189,6 +189,15 @@ impl Store {
         Ok(self.get("commands_on")?.as_deref() != Some("0"))
     }
 
+    /// Spec 020: IA por chat, desligada por padrão.
+    pub fn ia_on(&self, chat: &str) -> bool {
+        matches!(self.get(&format!("ia:{chat}")), Ok(Some(v)) if v == "1")
+    }
+
+    pub fn set_ia_on(&self, chat: &str, on: bool) -> Result<()> {
+        self.set(&format!("ia:{chat}"), if on { "1" } else { "0" })
+    }
+
     pub fn set_commands_on(&self, on: bool) -> Result<()> {
         self.set("commands_on", if on { "1" } else { "0" })
     }
@@ -628,6 +637,16 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ia_desligada_por_padrao_e_por_chat() {
+        let s = Store::memory().unwrap();
+        assert!(!s.ia_on("a@g.us"));
+        s.set_ia_on("a@g.us", true).unwrap();
+        assert!(s.ia_on("a@g.us") && !s.ia_on("b@g.us"));
+        s.set_ia_on("a@g.us", false).unwrap();
+        assert!(!s.ia_on("a@g.us"));
+    }
 
     #[test]
     fn dm_commands_lists_only_private_command_chats() {

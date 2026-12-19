@@ -31,7 +31,7 @@ pub fn parse_cmd(text: &str) -> Option<&str> {
     let t = text.trim_start();
     let end = t.find(char::is_whitespace).unwrap_or(t.len());
     let (first, rest) = t.split_at(end);
-    ["/baixar", "/dl", "/download"]
+    ["/baixar", "/b", "/dl", "/download"]
         .iter()
         .any(|c| first.eq_ignore_ascii_case(c))
         .then_some(rest.trim())
@@ -926,6 +926,13 @@ mod tests {
         assert_eq!(parse_cmd("/baixarx"), None);
         assert_eq!(parse_cmd("baixar"), None);
         assert_eq!(parse_cmd("/s"), None);
+        // spec 004 (emenda /b): alias curto, mesma semântica.
+        assert_eq!(parse_cmd("/b https://x"), Some("https://x"));
+        assert_eq!(parse_cmd("/B 720 https://x"), Some("720 https://x"));
+        assert_eq!(parse_cmd("/b"), Some(""));
+        for ruim in ["/bot", "/ba", "/bhttps://exemplo.test", "b link"] {
+            assert_eq!(parse_cmd(ruim), None);
+        }
     }
 
     #[test]

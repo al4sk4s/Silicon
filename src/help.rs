@@ -9,6 +9,8 @@ pub struct Cmd {
     pub long: &'static str,
     pub owner_only: bool,
     pub in_bio: bool,
+    /// Sem barra (ex.: `claude pergunta`): a formatação só põe `/` quando for `false`.
+    pub bare: bool,
 }
 
 pub const CMDS: &[Cmd] = &[
@@ -23,6 +25,7 @@ pub const CMDS: &[Cmd] = &[
                • Apelidos: /fig, /figurinha.",
         owner_only: false,
         in_bio: true,
+        bare: false,
     },
     Cmd {
         name: "rename",
@@ -34,10 +37,11 @@ pub const CMDS: &[Cmd] = &[
                • A figurinha renomeada sai sem o som.",
         owner_only: false,
         in_bio: true,
+        bare: false,
     },
     Cmd {
         name: "baixar",
-        alias: &["dl", "download"],
+        alias: &["b", "dl", "download"],
         short: "baixa vídeos e fotos do TikTok, Instagram, Facebook, YouTube e Twitter/X",
         long: "Mande */baixar link* ou responda uma mensagem que tenha o link.\n\
                • Aceita TikTok, Instagram, Facebook, YouTube (vídeo e Shorts) e Twitter/X (vídeo, GIF e fotos).\n\
@@ -46,9 +50,10 @@ pub const CMDS: &[Cmd] = &[
                • YouTube: _/baixar 1080 link_ (ou 720, 480, best). Sem opção = 720p.\n\
                • Responda um documento (GIF, foto, vídeo) com */baixar* e ele volta como mídia normal.\n\
                • Exemplo: _/baixar https://www.tiktok.com/..._\n\
-               • Apelidos: /dl, /download.",
+               • Apelidos: /b, /dl, /download.",
         owner_only: false,
         in_bio: true,
+        bare: false,
     },
     Cmd {
         name: "audio",
@@ -61,6 +66,7 @@ pub const CMDS: &[Cmd] = &[
                • O teto é 500 MB; acima de ~100 MB vai como arquivo.",
         owner_only: false,
         in_bio: true,
+        bare: false,
     },
     Cmd {
         name: "help",
@@ -70,6 +76,7 @@ pub const CMDS: &[Cmd] = &[
                • Apelido: /comandos.",
         owner_only: false,
         in_bio: true,
+        bare: false,
     },
     Cmd {
         name: "c",
@@ -78,6 +85,7 @@ pub const CMDS: &[Cmd] = &[
         long: "Só o dono. */c allow* libera o chat, */c deny* bloqueia, */c status* mostra o papel.",
         owner_only: true,
         in_bio: false,
+        bare: false,
     },
     Cmd {
         name: "jid",
@@ -86,6 +94,7 @@ pub const CMDS: &[Cmd] = &[
         long: "Só o dono. */JID self* = esta conta; */JID chat* = este chat; */JID group* = este grupo.",
         owner_only: true,
         in_bio: false,
+        bare: false,
     },
     Cmd {
         name: "updatedc",
@@ -95,6 +104,20 @@ pub const CMDS: &[Cmd] = &[
                • Rodar de novo sem mudança não altera nada.",
         owner_only: true,
         in_bio: false,
+        bare: false,
+    },
+    Cmd {
+        name: "claude",
+        alias: &[],
+        short: "responde uma pergunta (ex.: claude por que o céu é azul?)",
+        long: "Escreva *claude* e a pergunta, sem barra.\n\
+               • Resposta curta, com humor quando couber.\n\
+               • Só o texto da pergunta vai à Anthropic e pode gerar custo; evite dados sensíveis.\n\
+               • Só funciona em chat onde o dono ligou com _/claude on_ (desliga com _/claude off_).\n\
+               • Exemplo: _claude quanto é 17 vezes 6?_",
+        owner_only: false,
+        in_bio: true,
+        bare: true,
     },
 ];
 
@@ -107,6 +130,8 @@ pub const NOVIDADES: &[&str] = &[
     "Figurinha e /baixar de GIF, foto e vídeo enviados como documento",
     "/audio: só o som de links, vídeos e áudios (MP3)",
     "Links do Twitter/X no /baixar e no /audio",
+    "/b como atalho do /baixar",
+    "claude + pergunta: resposta curta com humor (o dono liga por chat)",
 ];
 
 const GITHUB: &str = "https://github.com/al4sk4s/Silicon";
@@ -145,6 +170,10 @@ pub fn parse_updatedc(text: &str) -> bool {
         .is_some_and(|f| f.eq_ignore_ascii_case("/updatedc"))
 }
 
+fn sl(c: &Cmd) -> &'static str {
+    if c.bare { "" } else { "/" }
+}
+
 fn find(name: &str) -> Option<&'static Cmd> {
     let n = name.trim().trim_start_matches('/').to_lowercase();
     CMDS.iter()
@@ -155,18 +184,18 @@ fn find(name: &str) -> Option<&'static Cmd> {
 pub fn help_text(arg: &str, is_owner: bool) -> String {
     if !arg.is_empty() {
         return match find(arg).filter(|c| is_owner || !c.owner_only) {
-            Some(c) => format!("*/{}*: {}\n\n{}", c.name, c.short, c.long),
+            Some(c) => format!("*{}{}*: {}\n\n{}", sl(c), c.name, c.short, c.long),
             None => {
                 let nomes: Vec<String> = CMDS
                     .iter()
                     .filter(|c| is_owner || !c.owner_only)
-                    .map(|c| format!("/{}", c.name))
+                    .map(|c| format!("{}{}", sl(c), c.name))
                     .collect();
                 format!("Não conheço esse comando. Tenta: {}", nomes.join(", "))
             }
         };
     }
-    let linha = |c: &Cmd| format!("• */{}*: {}\n", c.name, c.short);
+    let linha = |c: &Cmd| format!("• *{}{}*: {}\n", sl(c), c.name, c.short);
     let mut o = format!("{}\n\n", variante(CABECALHO));
     for c in CMDS.iter().filter(|c| !c.owner_only) {
         o += &linha(c);
@@ -188,7 +217,7 @@ pub fn bio_text() -> String {
 fn bio_with(novidades: &[&str]) -> String {
     let mut head = format!("{GITHUB}\n\nComandos (responda a mensagem):\n");
     for c in CMDS.iter().filter(|c| c.in_bio) {
-        head += &format!("• /{}: {}\n", c.name, c.short);
+        head += &format!("• {}{}: {}\n", sl(c), c.name, c.short);
     }
     let foot = "\nRodando em servidor local dedicado 24/7. Sugestões são bem-vindas.";
     let mut nov = String::new();
@@ -244,7 +273,7 @@ mod tests {
 
     #[test]
     fn detalhe_por_nome_e_apelido() {
-        for q in ["baixar", "/dl", "/BAIXAR", "download"] {
+        for q in ["baixar", "/dl", "/BAIXAR", "download", "b", "/b"] {
             assert!(help_text(q, false).contains("TikTok"), "{q}");
         }
         assert!(help_text("fig", false).contains("*/s*"));
@@ -271,6 +300,17 @@ mod tests {
         let gigante: Vec<&str> = vec!["x".repeat(300).leak(); 20];
         let g = bio_with(&gigante);
         assert!(g.len() <= BIO_MAX && g.contains("24/7"));
+    }
+
+    #[test]
+    fn claude_sem_barra_na_ajuda_e_na_bio() {
+        let r = help_text("", false);
+        assert!(r.contains("*claude*") && !r.contains("/claude"));
+        let d = help_text("claude", false);
+        assert!(d.starts_with("*claude*") && d.contains("/claude on"));
+        assert!(help_text("/claude", false).starts_with("*claude*"));
+        let b = bio_text();
+        assert!(b.contains("• claude:") && !b.contains("• /claude") && b.len() <= BIO_MAX);
     }
 
     #[test]
