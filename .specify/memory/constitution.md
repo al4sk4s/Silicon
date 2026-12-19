@@ -1,6 +1,7 @@
 # Constituição do Silicon
 
-> Versão 1.5.0 · Ratificada em 2026-11-19 · Emenda 1.5.0 em 2026-12-19 · Autor: Al4sk4s
+> Versão 1.6.0 · Ratificada em 2026-11-19 · Emenda 1.6.0 em 2026-12-19 · Autor: Al4sk4s
+> 1.6.0: a pergunta `claude` que responde a uma mensagem leva o texto citado (≤300 caracteres, só como dado daquela chamada, nunca guardado); autor excluído no painel não é citado. Candidatos a meme passam a ficar no banco (termos e pids em hash, 7 dias), não na RAM.
 > 1.5.0: P2 admite memória local por grupo `comando` (termos, apelidos e assuntos, sem texto bruto), ligada por padrão e gerida só no painel; P6 passa o consentimento ao dono (spec 021).
 > 1.4.0: P1/P2 admitem o gatilho `claude pergunta` (sem barra) só em chat `comando` com IA ligada pelo dono; P4 cobre o login/token do Claude Code; a pergunta (só o texto) passa pelo Claude Code local, que a envia à Anthropic (spec 020). 1.3.0: "O que é o Silicon" passa a admitir até duas contas e grupos de até ~10 pessoas (spec 019). 1.2.0: P10 (diretrizes do WhatsApp). 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
 > Uma spec, plano ou código que contrarie a constituição está errado — quem muda é a
@@ -39,7 +40,7 @@ padrão), uma mensagem iniciada por `claude` também é comando, sem barra. Sem 
 nunca autor, JID, citação ou dados do grupo, e nada disso é registrado.
 
 **Exceção (1.5.0):** em **grupo** `comando` de conta com a IA ligada e a memória ligada (padrão; o dono desliga
-por grupo no painel), o bot lê o texto próprio (nunca legenda, citação, mídia ou mensagem com `/`) de quem
+por grupo no painel), o bot lê o texto próprio (nunca legenda, mídia ou mensagem com `/`; a citação só entra na pergunta, ver 1.6.0) de quem
 não foi excluído pelo dono, **só para extrair localmente** termos curtos, apelidos e assuntos. Nunca guarda
 texto bruto, JID ou número; dados por grupo, sem ligação entre grupos, com validade. À Anthropic vai só um
 bloco curto de dados com a pergunta, mais o apelido de quem pergunta. `monitorado`, `alerta`, sem papel e

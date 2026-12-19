@@ -23,7 +23,7 @@ com humor quando couber, citando a mensagem.
   contas ligadas no mesmo grupo vale a regra de sempre (`Shared::claim`, uma só responde).
 - RF6 Sem Claude Code instalado e logado para o usuário do serviço (`claude auth status`): `on` avisa "indisponível" e nada é chamado.
 - RF7 Uma pergunta = no máximo uma chamada, sem retry nem troca de modelo.
-- RF8 Envia só o texto após o prefixo (sem autor, JID, citação, dados do grupo), **exceto o bloco de dados da spec 021 (memória por chat)**. Nada de
+- RF8 Envia só o texto após o prefixo (sem autor, JID, citação, dados do grupo), **exceto o bloco de dados da spec 021 (memória por chat e texto da mensagem citada)**. Nada de
   pergunta, resposta, corpo de erro ou chave em log, banco, painel ou memória.
 - RF9 Limites: 1.000 caracteres na pergunta (acima: aviso curto, sem chamada), 3 por
   chat/minuto (`Limiter` próprio; 2º aviso em silêncio), 1 chamada simultânea por conta,

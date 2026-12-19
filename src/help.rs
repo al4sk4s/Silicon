@@ -115,6 +115,7 @@ pub const CMDS: &[Cmd] = &[
                • Só o texto da pergunta vai à Anthropic e gasta do limite da assinatura do dono; evite dados sensíveis.\n\
                • Só responde se o dono ligou a IA da conta no painel (Contas), e só em chat liberado.\n\
                • Nos grupos, guarda só termos, apelidos e assuntos (nunca frases) para entender as piadas; o dono apaga ou desliga no painel (Memória).\n\
+               • Responda a uma mensagem com *claude ...* e ele recebe o texto citado.\n\
                • Só responde com texto: não executa nem baixa nada.\n\
                • Exemplo: _claude quanto é 17 vezes 6?_",
         owner_only: false,

@@ -469,11 +469,31 @@ async fn ia_flow(
     pause_for(st, ctx).await;
     // Sem registrar pergunta, resposta ou erro (spec 020 RF8).
     // Spec 021: contexto da memória do grupo; qualquer falha = pergunta pura, como antes.
-    let mem = if chat.ends_with("@g.us") {
-        let ram = st.mem.lock().unwrap_or_else(|e| e.into_inner());
-        crate::memoria::contexto(&st.store, &ram, chat, who, q, crate::state::now())
+    // Mensagem a que a pergunta responde (só o texto, só para esta chamada, nada é guardado).
+    let ci = ctx.message.context_info();
+    let texto = ci
+        .and_then(|c| c.quoted_message.as_option())
+        .map(|m| m.get_base_message())
+        .and_then(|b| b.text_content().or_else(|| b.get_caption()));
+    let meu = ci
+        .and_then(|c| c.stanza_id.as_deref())
+        .is_some_and(|id| sent.contains(id));
+    let autor = if meu {
+        crate::memoria::Autor::Nome("Silicon".into())
     } else {
-        None
+        match ci.and_then(|c| c.participant.as_deref()) {
+            Some(p) => crate::memoria::autor_citado(&st.store, chat, &crate::dispatch::bare(p)),
+            None => crate::memoria::Autor::Anonimo,
+        }
+    };
+    let citada = match (&autor, texto) {
+        (crate::memoria::Autor::Excluido, _) | (_, None) => None,
+        (crate::memoria::Autor::Nome(n), Some(t)) => Some((n.as_str(), t)),
+        (crate::memoria::Autor::Anonimo, Some(t)) => Some(("alguém", t)),
+    };
+    let mem = {
+        let ram = st.mem.lock().unwrap_or_else(|e| e.into_inner());
+        crate::memoria::contexto(&st.store, &ram, chat, who, q, citada, crate::state::now())
     };
     let q = crate::memoria::sanea_pergunta(q);
     let r = crate::ia::ask(&q, mem.as_deref())

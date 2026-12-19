@@ -40,6 +40,12 @@ CREATE TABLE mem_assunto(id INTEGER PRIMARY KEY, gid TEXT NOT NULL, termos TEXT 
 CREATE TABLE mem_veto(gid TEXT NOT NULL, termo TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(gid,termo));
 ";
 
+// Spec 021: candidatos a meme/associação saem da RAM (pids em hash, validade de 7 dias, ≤400 por chat).
+const SCHEMA_V4: &str = "
+CREATE TABLE mem_cand(gid TEXT NOT NULL, termo TEXT NOT NULL, rotulo TEXT NOT NULL, pids TEXT NOT NULL,
+  dias TEXT NOT NULL, n INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(gid,termo,rotulo));
+";
+
 // "HH:MM" válido (00:00..23:59)
 fn hhmm_valido(s: &str) -> bool {
     let Some((h, m)) = s.split_once(':') else {
@@ -90,6 +96,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(SCHEMA_V3)?;
             tx.execute_batch("PRAGMA user_version = 3")?;
+            tx.commit()?;
+        }
+        if version < 4 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(SCHEMA_V4)?;
+            tx.execute_batch("PRAGMA user_version = 4")?;
             tx.commit()?;
         }
         let s = Store(Mutex::new(conn));
