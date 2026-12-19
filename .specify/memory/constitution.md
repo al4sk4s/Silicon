@@ -1,7 +1,7 @@
 # Constituição do Silicon
 
 > Versão 1.4.0 · Ratificada em 2026-11-19 · Emenda 1.4.0 em 2026-12-19 · Autor: Al4sk4s
-> 1.4.0: P1/P2 admitem o gatilho `claude pergunta` (sem barra) só em chat `comando` com IA ligada pelo dono; P4 cobre a chave da API; a pergunta (só o texto) vai à Anthropic (spec 020). 1.3.0: "O que é o Silicon" passa a admitir até duas contas e grupos de até ~10 pessoas (spec 019). 1.2.0: P10 (diretrizes do WhatsApp). 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
+> 1.4.0: P1/P2 admitem o gatilho `claude pergunta` (sem barra) só em chat `comando` com IA ligada pelo dono; P4 cobre o login/token do Claude Code; a pergunta (só o texto) passa pelo Claude Code local, que a envia à Anthropic (spec 020). 1.3.0: "O que é o Silicon" passa a admitir até duas contas e grupos de até ~10 pessoas (spec 019). 1.2.0: P10 (diretrizes do WhatsApp). 1.1.0: P1/P2 ganham a exceção "mensagens do dono" (spec 004). 1.0.0: ratificada. (0.2.0: P1 ganha exceção do alerta ao dono; P2 ganha papéis; P5 libera LAN com senha.)
 > Uma spec, plano ou código que contrarie a constituição está errado — quem muda é a
 > spec/plano/código, não a regra. Mudar regra: discutir com o dono e subir a versão
 > (MAJOR = remove/inverte · MINOR = adiciona · PATCH = só texto).

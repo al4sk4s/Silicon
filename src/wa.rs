@@ -536,7 +536,7 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         }
         pause_for(&st, &ctx).await;
         let t = match c {
-            crate::ia::IaCmd::On if std::env::var("ANTHROPIC_API_KEY").is_err() => {
+            crate::ia::IaCmd::On if !crate::ia::pronto().await => {
                 crate::ia::IaErr::SemChave.reply()
             }
             crate::ia::IaCmd::On => match st.store.set_ia_on(&chat, true) {

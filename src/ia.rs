@@ -1,19 +1,17 @@
 //! Spec 020: `claude pergunta`. Só texto da pergunta vai à Anthropic; nada é registrado.
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::Duration;
 
 pub const MODEL: &str = "claude-haiku-5-5";
 pub const MAX_Q: usize = 1000;
 pub const MAX_A: usize = 500;
 pub const PER_MIN: usize = 3;
-const MAX_TOKENS: u32 = 2048;
-const PRAZO: Duration = Duration::from_secs(20);
-const URL: &str = "https://api.anthropic.com/v1/messages";
+const PRAZO: Duration = Duration::from_secs(30);
 
 const SYSTEM: &str = "Você é o Silicon, o bot de um grupo de amigos. Responda em português brasileiro em uma a três frases curtas. Responda primeiro à pergunta e use uma piada leve se combinar com o assunto. Se for sério, seja direto e acolhedor. Sem humilhar ninguém, inventar fatos ou fingir acesso ao grupo ou à internet. Quando faltar contexto, peça só o detalhe que falta. Não comece com comandos nem com a palavra de ativação.";
 
 pub const EXEMPLO: &str = "Escreva *claude* e a pergunta. Exemplo: _claude por que o céu é azul?_";
-pub const AVISO_ON: &str = "IA ligada neste chat. Cada pergunta (só o texto, sem nome nem número) vai para a Anthropic e pode gerar custo. Evite dados sensíveis.";
+pub const AVISO_ON: &str = "IA ligada neste chat. Cada pergunta (só o texto, sem nome nem número) vai para a Anthropic e gasta do limite da assinatura do dono. Evite dados sensíveis.";
 
 #[derive(Debug, PartialEq)]
 pub enum Trigger<'a> {
@@ -67,35 +65,20 @@ pub enum IaErr {
 impl IaErr {
     pub fn reply(&self) -> &'static str {
         match self {
-            IaErr::SemChave => "A IA está sem chave neste servidor.",
+            IaErr::SemChave => {
+                "A IA não está disponível neste servidor (Claude Code não instalado ou sem login)."
+            }
             IaErr::Falha => "Não consegui responder agora. Tente de novo daqui a pouco.",
         }
     }
 }
 
-/// Corpo do pedido: instrução fixa em `system`, só a pergunta em `user`. Sem ferramentas.
-pub fn build_body(q: &str) -> Value {
-    json!({
-        "model": MODEL,
-        "max_tokens": MAX_TOKENS,
-        "system": SYSTEM,
-        "output_config": {"effort": "high"},
-        "messages": [{"role": "user", "content": q}],
-    })
-}
-
-/// Só blocos `text` da resposta final; truncada (`max_tokens`) ou sem texto = `None`.
+/// Saída de `claude -p --output-format json`: só o `result` final; erro, truncada ou vazia = `None`.
 pub fn extract(v: &Value) -> Option<String> {
-    if v["stop_reason"] == "max_tokens" {
+    if v["is_error"] != false || v["stop_reason"] != "end_turn" {
         return None;
     }
-    let t: String = v["content"]
-        .as_array()?
-        .iter()
-        .filter(|b| b["type"] == "text")
-        .filter_map(|b| b["text"].as_str())
-        .collect();
-    let t = clip(t.trim(), MAX_A);
+    let t = clip(v["result"].as_str()?.trim(), MAX_A);
     (!t.is_empty()).then_some(t)
 }
 
@@ -109,31 +92,67 @@ pub fn clip(s: &str, max: usize) -> String {
     }
 }
 
-/// Uma chamada, sem retry. A chave vem do ambiente só aqui e nunca é registrada.
+fn claude_cmd() -> tokio::process::Command {
+    let mut c =
+        tokio::process::Command::new(std::env::var("CLAUDE_BIN").unwrap_or("claude".into()));
+    // Assinatura do Claude Code logado: sem chave de API; sem tráfego/cache extra que gasta do plano.
+    c.env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .env("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1")
+        .env("DISABLE_PROMPT_CACHING", "1")
+        // Pasta vazia: nenhum CLAUDE.md, memória ou repositório ao alcance do modelo.
+        .current_dir(std::env::temp_dir())
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    c
+}
+
+/// `true` se o Claude Code está instalado e logado (`claude auth status`).
+pub async fn pronto() -> bool {
+    let mut c = claude_cmd();
+    c.args(["auth", "status"]);
+    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(10), c.output()).await else {
+        return false;
+    };
+    serde_json::from_slice::<Value>(&out.stdout).is_ok_and(|v| v["loggedIn"] == true)
+}
+
+/// Uma chamada ao `claude -p`, sem ferramentas, sessão ou retry. A pergunta vai por stdin
+/// (não aparece no `ps`) e nada dela é registrado.
 pub async fn ask(q: &str) -> Result<String, IaErr> {
-    let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| IaErr::SemChave)?;
-    if key.trim().is_empty() {
-        return Err(IaErr::SemChave);
-    }
-    let body = build_body(q);
-    let call = tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(PRAZO))
-            .http_status_as_error(true)
-            .build()
-            .into();
-        let mut r = agent
-            .post(URL)
-            .header("x-api-key", key.trim())
-            .header("anthropic-version", "2023-06-01")
-            .send_json(body)
-            .map_err(|_| IaErr::Falha)?;
-        r.body_mut().read_json::<Value>().map_err(|_| IaErr::Falha)
+    use tokio::io::AsyncWriteExt;
+    let mut c = claude_cmd();
+    c.args([
+        "-p",
+        "--tools",
+        "",
+        "--safe-mode",
+        "--no-session-persistence",
+        "--name",
+        "silicon",
+        "--output-format",
+        "json",
+        "--model",
+        MODEL,
+        "--effort",
+        "high",
+        "--system-prompt",
+        SYSTEM,
+    ]);
+    let mut child = c.spawn().map_err(|_| IaErr::SemChave)?;
+    let mut stdin = child.stdin.take().ok_or(IaErr::Falha)?;
+    let q = q.to_owned();
+    tokio::spawn(async move {
+        let _ = stdin.write_all(q.as_bytes()).await;
     });
-    let v = tokio::time::timeout(PRAZO + Duration::from_secs(2), call)
+    let out = tokio::time::timeout(PRAZO, child.wait_with_output())
         .await
-        .map_err(|_| IaErr::Falha)?
-        .map_err(|_| IaErr::Falha)??;
+        .map_err(|_| IaErr::Falha)? // timeout: o filho morre ao cair (kill_on_drop)
+        .map_err(|_| IaErr::Falha)?;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| IaErr::Falha)?;
     extract(&v).ok_or(IaErr::Falha)
 }
 
@@ -176,29 +195,18 @@ mod tests {
     }
 
     #[test]
-    fn corpo_so_tem_a_pergunta() {
-        let b = build_body("oi 😀");
-        assert_eq!(b["model"], "claude-haiku-5-5");
-        assert_eq!(b["output_config"]["effort"], "high");
-        assert!(b.get("tools").is_none());
-        assert_eq!(b["messages"].as_array().unwrap().len(), 1);
-        assert_eq!(b["messages"][0]["content"], "oi 😀");
-    }
-
-    #[test]
-    fn extrai_texto() {
-        let ok = json!({"stop_reason":"end_turn","content":[
-            {"type":"thinking","thinking":"segredo"},{"type":"text","text":"102. "},{"type":"text","text":"Pronto."}]});
+    fn extrai_resultado_do_cli() {
+        let ok = serde_json::json!({"is_error":false,"stop_reason":"end_turn","result":" 102. Pronto. "});
         assert_eq!(extract(&ok).as_deref(), Some("102. Pronto."));
-        assert_eq!(
-            extract(&json!({"stop_reason":"max_tokens","content":[{"type":"text","text":"x"}]})),
-            None
-        );
-        assert_eq!(
-            extract(&json!({"content":[{"type":"thinking","thinking":"x"}]})),
-            None
-        );
-        assert_eq!(extract(&json!({"error":{}})), None);
+        for ruim in [
+            serde_json::json!({"is_error":true,"stop_reason":"end_turn","result":"x"}),
+            serde_json::json!({"is_error":false,"stop_reason":"max_tokens","result":"x"}),
+            serde_json::json!({"is_error":false,"stop_reason":"end_turn","result":"  "}),
+            serde_json::json!({"is_error":false,"stop_reason":"end_turn"}),
+            serde_json::json!({}),
+        ] {
+            assert_eq!(extract(&ruim), None);
+        }
     }
 
     #[test]
@@ -206,5 +214,14 @@ mod tests {
         let longa = "é".repeat(600);
         assert_eq!(clip(&longa, MAX_A).chars().count(), 500);
         assert!(!clip("/s agora", 500).starts_with('/'));
+    }
+
+    /// Usa o Claude Code real (custo mínimo no plano): `cargo test -- --ignored ia_real`.
+    #[tokio::test]
+    #[ignore]
+    async fn ia_real() {
+        assert!(pronto().await);
+        let r = ask("quanto é 17 vezes 6?").await.unwrap();
+        assert!(r.contains("102") && r.chars().count() <= MAX_A, "{r}");
     }
 }

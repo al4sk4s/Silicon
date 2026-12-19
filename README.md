@@ -21,7 +21,7 @@ Figurinhas na hora, alerta de promoção "bugada" e um painel simples para manda
 |---|---|
 | 🖼️ **Figurinhas** | Responda uma imagem, vídeo, GIF ou figurinha com `/s` (`/fig`, `/figurinha`): estática ou animada (até 10 s, com som quando tem). `/rename nome / autor` troca os metadados. Mídia de visualização única é processada **só em memória** (função desligada por padrão). |
 | 📥 **Downloader** | `/baixar <link>` (`/b`, `/dl`) baixa vídeos e fotos/carrosséis de TikTok, Instagram e Facebook via `yt-dlp`; acima de 64 MB vai como arquivo. |
-| 🤖 **Perguntar ao Claude** | `claude <pergunta>` (sem barra) → resposta curta com humor, via API da Anthropic. Desligado por padrão: o dono liga por chat com `/claude on` (`off`, `status`). Só o texto da pergunta é enviado; pode gerar custo. Exige `ANTHROPIC_API_KEY` no serviço (spec 020). |
+| 🤖 **Perguntar ao Claude** | `claude <pergunta>` (sem barra) → resposta curta com humor, via Claude Code local (`claude -p`, login da sua assinatura; sem chave de API). Desligado por padrão: o dono liga por chat com `/claude on` (`off`, `status`). Só o texto da pergunta é enviado; pode gerar custo. Exige o Claude Code instalado e logado no usuário do serviço (spec 020). |
 | 🔔 **Alerta de bug** | Observa o grupo de promoções e avisa o dono, num grupo privado, quando alguém manda um "bug" (preço errado, promoção que vai sumir). |
 | 🙋 **Ajuda** | `/help` e `/help <comando>`; `/updatedc` (dono) atualiza a descrição do grupo com a lista de comandos. |
 | 🎛️ **Painel local** | Página com senha, só na sua rede: dashboard, papéis dos chats, regras de detecção, contatos, pareamento por QR/código, ajustes por categoria e aparência (tema, cor, densidade). |

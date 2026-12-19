@@ -17,15 +17,15 @@ com humor quando couber, citando a mensagem.
 - RF4 Ignora edição, eco e reentrega; `assume` (`Shared::claim`) uma vez por mensagem,
   antes de gastar tokens ou mostrar "digitando".
 - RF5 Ativação por chat, **desligada por padrão**: o dono manda `/claude on|off|status` no
-  chat (papel `comando`). `on` avisa que a pergunta vai à Anthropic e pode gerar custo.
+  chat (papel `comando`). `on` avisa que a pergunta vai à Anthropic e gasta do limite da assinatura do dono.
   Guardado em `settings` (`ia:<jid>`). `/claude ...` de não-dono: silêncio.
-- RF6 Sem `ANTHROPIC_API_KEY` no serviço: `on` avisa "sem chave" e nada é chamado.
+- RF6 Sem Claude Code instalado e logado para o usuário do serviço (`claude auth status`): `on` avisa "indisponível" e nada é chamado.
 - RF7 Uma pergunta = no máximo uma chamada, sem retry nem troca de modelo.
 - RF8 Envia só o texto após o prefixo (sem autor, JID, citação, dados do grupo). Nada de
   pergunta, resposta, corpo de erro ou chave em log, banco, painel ou memória.
 - RF9 Limites: 1.000 caracteres na pergunta (acima: aviso curto, sem chamada), 3 por
   chat/minuto (`Limiter` próprio; 2º aviso em silêncio), 1 chamada simultânea por conta,
-  20 s no total, 500 caracteres na resposta (corta em fronteira de caractere).
+  30 s no total, 500 caracteres na resposta (corta em fronteira de caractere).
 - RF10 Falha (sem texto, truncada, 401/403, 429, 5xx, timeout): aviso curto, sem detalhe.
 - RF11 A resposta é só texto: se começar com `/`, ganha um prefixo para nunca virar comando.
 - RF12 `/b`, `/help`, figurinhas, monitor e downloads não dependem da IA.
@@ -33,16 +33,16 @@ com humor quando couber, citando a mensagem.
 
 ## Escolhas aprovadas
 Haiku 5.5 (`claude-haiku-5-5`), `output_config.effort = high`; alternativa Sonnet 5.5 em
-`low` só por decisão do dono. `ureq` (já no lock) + `serde_json`, chamada em `spawn_blocking`.
-`max_tokens` 2.048 (o raciocínio adaptativo conta no teto) (orçamento comporta o esforço alto; só blocos `text` são usados).
+`low` só por decisão do dono. **Mudança 2026-12-19 (decisão do dono, sem chave de API):** a IA vem do **Claude Code local** (`claude -p`, login da assinatura Pro/Max), como no projeto Model-Asker: `--tools ""`, `--safe-mode`, `--no-session-persistence`, `--name`, `--system-prompt`, `--model`, `--effort high`, `--output-format json`; pergunta por stdin; `ANTHROPIC_API_KEY` removida do ambiente do filho; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`/`DISABLE_ATTACHMENTS`/`DISABLE_PROMPT_CACHING`; pasta de trabalho vazia (temp). Prazo total 30 s. Só `serde_json` como dependência. Sem `ureq`.
+Resposta aceita só com `is_error=false` e `stop_reason=end_turn`; texto = campo `result`. (orçamento comporta o esforço alto; só blocos `text` são usados).
 
 ## Constituição
 Emenda 1.4.0: gatilho sem barra em chat `comando` e envio de texto a serviço externo
 (Anthropic) só em chat ligado pelo dono. P1/P2/P4 mantidos.
 
 ## Ativar / desativar
-Chave: `Environment=ANTHROPIC_API_KEY=...` no serviço (fora do git; ver `deploy/`). Por chat:
-`/claude on` e `/claude off`. Revogar tudo: remover a chave e reiniciar.
+Instalar o Claude Code e logar **como o usuário do serviço** (`sudo -u silicon -H claude`; em servidor sem navegador, `claude setup-token` e `CLAUDE_CODE_OAUTH_TOKEN` num drop-in fora do git — não verificado). Por chat:
+`/claude on` e `/claude off`. Revogar tudo: `claude /logout` do usuário do serviço (ou remover o token) e reiniciar.
 
 ## Não faz
 Histórico, ferramentas, imagens, painel de IA, resposta em grupo sem ativação.
@@ -50,3 +50,6 @@ Histórico, ferramentas, imagens, painel de IA, resposta em grupo sem ativação
 ## Testes
 Locais, sem internet, com resposta simulada (ver `plan.md`). Testes [WA] e de API real,
 com custo, dependem de autorização do dono.
+
+## Riscos conhecidos
+As perguntas gastam do limite Pro/Max do dono (sem teto diário; só 3/min por chat). Uso da assinatura por um serviço que atende outras pessoas pode não estar coberto pelos termos do plano (não verificado). A API oficial é a saída se isso mudar: trocar `ia::ask`.

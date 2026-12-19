@@ -112,7 +112,7 @@ pub const CMDS: &[Cmd] = &[
         short: "responde uma pergunta (ex.: claude por que o céu é azul?)",
         long: "Escreva *claude* e a pergunta, sem barra.\n\
                • Resposta curta, com humor quando couber.\n\
-               • Só o texto da pergunta vai à Anthropic e pode gerar custo; evite dados sensíveis.\n\
+               • Só o texto da pergunta vai à Anthropic e gasta do limite da assinatura do dono; evite dados sensíveis.\n\
                • Só funciona em chat onde o dono ligou com _/claude on_ (desliga com _/claude off_).\n\
                • Exemplo: _claude quanto é 17 vezes 6?_",
         owner_only: false,
