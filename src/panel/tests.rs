@@ -552,6 +552,16 @@ async fn settings_post_saves_sticker_options() {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn memoria_exige_login() {
+    let (app, _) = app();
+    let r = app
+        .oneshot(Request::get("/memoria").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r.headers()[header::LOCATION], "/login");
+}
+
 #[test]
 fn memoria_lista_so_grupo_comando_e_escapa() {
     let (_, st) = app();

@@ -323,9 +323,20 @@ impl ChatRam {
         c.dias.insert(now / DIA);
         c.n += 1;
         c.ts = now;
-        // meme: ≥3 ocorrências; associação ("x é o fulano"): 1ª já conta. Ambos: ≥2 autores e ≥2 dias.
-        c.pids.len() >= 2 && c.dias.len() >= 2 && (!rotulo.is_empty() || c.n >= 3)
+        // Associação ("x é o fulano"): ≥2 autores. Meme: ≥3 ocorrências, ≥2 autores e ≥2 dias.
+        // shortcut: candidatos só em RAM; reiniciar zera a contagem de memes (a associação confirma no mesmo dia), persistir se incomodar.
+        c.pids.len() >= 2 && (!rotulo.is_empty() || (c.n >= 3 && c.dias.len() >= 2))
     }
+}
+
+/// Portão de privacidade (RF1) antes de ler o texto de uma mensagem: grupo, IA ligada, dono não em chat
+/// sem papel, sem barra e sem ser pergunta ao bot. Quem chama já passou por `decide`=Command, edição e eco.
+pub fn pode_observar(chat: &str, ia_on: bool, owner_only: bool, text: &str) -> bool {
+    chat.ends_with("@g.us")
+        && ia_on
+        && !owner_only
+        && !text.starts_with('/')
+        && crate::ia::parse(text) == crate::ia::Trigger::None
 }
 
 /// Associação "xerex é o elgato": termo antes da cópula, apelido de alguém depois (com artigo opcional).
@@ -1029,6 +1040,105 @@ mod tests {
             a.iter().any(|x| x.1.contains("churrasco") && x.2 == 2),
             "{a:?}"
         );
+    }
+
+    #[test]
+    fn nao_observa_fora_do_escopo() {
+        assert!(pode_observar("a@g.us", true, false, "bom dia"));
+        for (chat, ia, dono, txt) in [
+            ("1@s.whatsapp.net", true, false, "bom dia"), // DM
+            ("a@g.us", false, false, "bom dia"),          // IA desligada
+            ("a@g.us", true, true, "bom dia"),            // dono em chat sem papel
+            ("a@g.us", true, false, "/s"),                // comando
+            ("a@g.us", true, false, "claude quem é?"),    // pergunta ao bot
+        ] {
+            assert!(!pode_observar(chat, ia, dono, txt), "{chat} {txt}");
+        }
+    }
+
+    #[test]
+    fn reinicio_nao_perde_a_associacao_do_dia() {
+        let st = Store::memory().unwrap();
+        obs(
+            &st,
+            &mut Ram::default(),
+            GA,
+            "m0",
+            "9@lid",
+            "Elgato",
+            "bom dia",
+            T0,
+        );
+        obs(
+            &st,
+            &mut Ram::default(),
+            GA,
+            "m1",
+            "1@lid",
+            "Ana",
+            "o xerex é o elgato",
+            T0,
+        );
+        // reinício: RAM nova, mas pessoas e apelidos persistem; 2 autores no novo ciclo confirmam.
+        let mut ram = Ram::default();
+        obs(
+            &st,
+            &mut ram,
+            GA,
+            "m2",
+            "1@lid",
+            "Ana",
+            "o xerex é o elgato",
+            T0 + 10,
+        );
+        obs(
+            &st,
+            &mut ram,
+            GA,
+            "m3",
+            "2@lid",
+            "Bia",
+            "xerex é o elgato mesmo",
+            T0 + 20,
+        );
+        let ctx = contexto(
+            &st,
+            &Ram::default(),
+            GA,
+            "9@lid",
+            "quem é o xerex?",
+            T0 + 30,
+        )
+        .unwrap();
+        assert!(ctx.contains("xerex = Elgato"), "{ctx}");
+    }
+
+    #[test]
+    fn canario_do_grupo_a_nunca_vai_para_b() {
+        let st = Store::memory().unwrap();
+        let mut ram = Ram::default();
+        for (i, j) in ["1@lid", "2@lid", "1@lid"].iter().enumerate() {
+            obs(
+                &st,
+                &mut ram,
+                GA,
+                &format!("c{i}"),
+                j,
+                "Ana",
+                "zqcanario zqcanario",
+                T0 + i as u64 * DIA,
+            );
+        }
+        obs(&st, &mut ram, GB, "b0", "1@lid", "Ana", "oi pessoal", T0);
+        assert!(
+            contexto(&st, &ram, GA, "1@lid", "zqcanario?", T0 + 3 * DIA)
+                .unwrap()
+                .contains("zqcanario")
+        );
+        for q in ["zqcanario?", "oi", "quem sou eu"] {
+            let c = contexto(&st, &ram, GB, "1@lid", q, T0 + 3 * DIA).unwrap_or_default();
+            assert!(!c.contains("zqcanario"), "{c}");
+        }
     }
 
     #[test]

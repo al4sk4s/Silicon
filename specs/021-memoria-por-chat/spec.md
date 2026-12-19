@@ -17,7 +17,7 @@ O `claude pergunta` (020) responde com mais vida: tom de quem é da roda, entend
 - RF3 Extração local, sem modelo: tokens de 3–24 letras, sem dígitos, URL ou `@`, fora de stopwords e de um léxico sensível (saúde, religião, política, sexualidade, documentos, dinheiro); ≤8 termos por mensagem. Nenhum texto bruto é guardado.
 - RF4 Camadas: **recente** (RAM por chat, ≤40 mensagens/20 min, perdida ao reiniciar de propósito); **referências** do grupo (`mem_ref`: meme sem rótulo, ou termo→apelido); **assuntos** passados (`mem_assunto`, ≤5 termos); **tom** individual só explícito (painel).
 - RF5 Assunto: troca quando Jaccard(termos recentes, top 10 do segmento) < 0,10 em 3 mensagens seguidas com ≥2 autores; 20 min parado fecha o segmento. Segmento com ≥6 mensagens e ≥2 autores vira `mem_assunto`; retomada (Jaccard ≥ 0,4) reforça `hits`.
-- RF6 Confirmação sem LLM: meme = termo com ≥3 ocorrências, ≥2 autores e ≥2 dias; associação termo→apelido ("xerex é o elgato") com ≥2 autores (o alvo conta) e ≥2 dias. Uma zoeira isolada não persiste. Referência do painel é explícita e vence a inferida; apagar grava veto (180 d) contra reinferência.
+- RF6 Confirmação sem LLM: meme = termo com ≥3 ocorrências, ≥2 autores e ≥2 dias; associação termo→apelido ("xerex é o elgato") com ≥2 autores (o alvo conta), sem exigir dias. Candidatos só em RAM: reiniciar zera a contagem de memes (shortcut). Uma zoeira isolada não persiste. Referência do painel é explícita e vence a inferida; apagar grava veto (180 d) contra reinferência.
 - RF7 Expiração: referência inferida 30 d, explícita 180 d, assunto 14 d, veto 180 d (purga horária).
 - RF8 Contexto: por pergunta, bloco ≤800 caracteres, nonce por chamada, dentro do stdin e como **dado** (nunca em `--system-prompt`); seleção por relevância × confiança × 0,5^(idade/7 d); ≤6 referências, ≤1 assunto atual + 2 passados; pode ir vazio (sem bloco). Termos/apelidos validados por charset. A pergunta tem `[[` neutralizado.
 - RF9 Falha de memória (SQLite, lock) = `ask(q, None)`, idêntico a hoje. Uma chamada por pergunta; sem chamada por mensagem comum nem ferramentas.
@@ -38,7 +38,7 @@ Emenda 1.5.0: P2 (leitura local de texto em grupo `comando` com memória ligada)
 Histórico de frases, resumo por modelo, chamada extra, memória em DM, ligar entre grupos, aprender tom individual por inferência.
 
 ## Testes
-`nao_observa_*` (monitorado, alerta, sem papel, DM, `/`, `claude`, excluído), pid por grupo, extração, troca/retomada, confirmação, correção/veto, exclusão, TTL, contexto (teto, vazio, nonce), canário A≠B, `ctx_none_igual_a_hoje`, anti-jailbreak, help/bio ≤ 2048.
+`nao_observa_fora_do_escopo` (DM, IA desligada, dono sem papel, `/`, `claude`), `memoria_exige_login`, pid por grupo, extração, troca/retomada, confirmação, correção/veto, exclusão, TTL, contexto (teto, vazio, nonce), canário A≠B, `ctx_none_igual_a_hoje`, anti-jailbreak, help/bio ≤ 2048.
 
 ## Riscos
 Ler texto de quem não pediu (P6) — decisão do dono, mitigada acima. Estimativa de tokens não medida. Remetente `@lid` em grupo não confirmado [WA].

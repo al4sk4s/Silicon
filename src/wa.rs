@@ -550,10 +550,7 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
                     .unwrap_or(&sender),
             );
             // Observa (RF1): grupo `comando`, IA ligada, sem ser pergunta ao bot. O texto só é lido aqui.
-            if chat.ends_with("@g.us")
-                && st.store.ia_on()
-                && crate::ia::parse(t) == crate::ia::Trigger::None
-            {
+            if crate::memoria::pode_observar(&chat, st.store.ia_on(), owner_only, t) {
                 let mut ram = st.mem.lock().unwrap_or_else(|e| e.into_inner());
                 // Erro de banco = silêncio: a memória nunca atrapalha o bot.
                 let _ = crate::memoria::observa(
