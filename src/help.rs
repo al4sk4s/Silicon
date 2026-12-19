@@ -113,7 +113,7 @@ pub const CMDS: &[Cmd] = &[
         long: "Escreva *claude* e a pergunta, sem barra.\n\
                • Resposta curta, com humor quando couber.\n\
                • Só o texto da pergunta vai à Anthropic e gasta do limite da assinatura do dono; evite dados sensíveis.\n\
-               • Só funciona em chat onde o dono ligou com _/claude on_ (desliga com _/claude off_).\n\
+               • Só responde se o dono ligou a IA da conta no painel (Contas), e só em chat liberado.\n\
                • Exemplo: _claude quanto é 17 vezes 6?_",
         owner_only: false,
         in_bio: true,
@@ -131,7 +131,7 @@ pub const NOVIDADES: &[&str] = &[
     "/audio: só o som de links, vídeos e áudios (MP3)",
     "Links do Twitter/X no /baixar e no /audio",
     "/b como atalho do /baixar",
-    "claude + pergunta: resposta curta com humor (o dono liga por chat)",
+    "claude + pergunta: resposta curta com humor (o dono liga no painel)",
 ];
 
 const GITHUB: &str = "https://github.com/al4sk4s/Silicon";
@@ -307,7 +307,7 @@ mod tests {
         let r = help_text("", false);
         assert!(r.contains("*claude*") && !r.contains("/claude"));
         let d = help_text("claude", false);
-        assert!(d.starts_with("*claude*") && d.contains("/claude on"));
+        assert!(d.starts_with("*claude*") && d.contains("painel"));
         assert!(help_text("/claude", false).starts_with("*claude*"));
         let b = bio_text();
         assert!(b.contains("• claude:") && !b.contains("• /claude") && b.len() <= BIO_MAX);

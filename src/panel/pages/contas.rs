@@ -4,7 +4,7 @@ use crate::panel::*;
 use crate::state::Pedido;
 
 fn card_conta(c: &contas::Conta, live: Option<&Arc<AppState>>, total: usize) -> String {
-    let (dot, number, on) = match live {
+    let (dot, number, on, ia) = match live {
         Some(st) => {
             let s = st.status.lock().unwrap_or_else(|e| e.into_inner());
             let dot = if s.connected {
@@ -16,9 +16,15 @@ fn card_conta(c: &contas::Conta, live: Option<&Arc<AppState>>, total: usize) -> 
                 dot,
                 s.number.clone().unwrap_or_else(|| "sem número".into()),
                 st.store.commands_on().unwrap_or(true),
+                st.store.ia_on(),
             )
         }
-        None => (status_dot("bad", "Parada"), "sem número".into(), false),
+        None => (
+            status_dot("bad", "Parada"),
+            "sem número".into(),
+            false,
+            false,
+        ),
     };
     let id = esc(&c.id);
     let tom = if on {
@@ -34,6 +40,15 @@ fn card_conta(c: &contas::Conta, live: Option<&Arc<AppState>>, total: usize) -> 
     let toggle = format!(
         "<form class=\"inline\" method=\"post\" action=\"/contas/{id}/comandos\">\
          <input type=\"hidden\" name=\"on\" value=\"{valor}\"><button class=\"btn\">{rotulo}</button></form>"
+    );
+    let (iv, ir, itom) = if ia {
+        ("0", "Desligar IA", badge("IA ligada", "ok"))
+    } else {
+        ("1", "Ligar IA", badge("IA desligada", "warn"))
+    };
+    let ia_toggle = format!(
+        "<form class=\"inline\" method=\"post\" action=\"/contas/{id}/ia\">\
+         <input type=\"hidden\" name=\"on\" value=\"{iv}\"><button class=\"btn\">{ir}</button></form>"
     );
     let remover = if total > 1 {
         confirm_form(
@@ -52,8 +67,8 @@ fn card_conta(c: &contas::Conta, live: Option<&Arc<AppState>>, total: usize) -> 
     format!(
         "<section class=\"card acct-card acct-{cor}\"><div class=\"acct-stripe\"></div>\
          <h3 class=\"card-title\">{nome}</h3>\
-         <div class=\"row\">{dot}<span class=\"muted mono\">{number}</span>{tom}</div>\
-         <div class=\"row\"><a class=\"btn btn-primary\" href=\"/c/{id}/\">Abrir</a>{toggle}\
+         <div class=\"row\">{dot}<span class=\"muted mono\">{number}</span>{tom}{itom}</div>\
+         <div class=\"row\"><a class=\"btn btn-primary\" href=\"/c/{id}/\">Abrir</a>{toggle}{ia_toggle}\
          <form class=\"inline\" method=\"post\" action=\"/contas/{id}/reiniciar\"><button class=\"btn\">Reiniciar</button></form>{remover}</div></section>",
         cor = esc(&c.cor),
         nome = esc(&c.nome),
@@ -177,6 +192,28 @@ pub(crate) async fn contas_acao(
                         "Comandos liberados."
                     } else {
                         "Comandos desligados: só o dono é atendido."
+                    },
+                ),
+                Err(_) => resp(
+                    &st,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Não consegui salvar.",
+                ),
+            }
+        }
+        "ia" => {
+            let on = f.get("on").is_some_and(|v| v == "1");
+            if on && !crate::ia::pronto().await {
+                return resp(&st, StatusCode::OK, crate::ia::IaErr::SemChave.reply());
+            }
+            match alvo.store.set_ia_on(on) {
+                Ok(()) => resp(
+                    &st,
+                    StatusCode::OK,
+                    if on {
+                        crate::ia::AVISO_ON
+                    } else {
+                        "IA desligada nesta conta."
                     },
                 ),
                 Err(_) => resp(

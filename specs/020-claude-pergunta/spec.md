@@ -16,9 +16,11 @@ com humor quando couber, citando a mensagem.
   texto; `diag_cmd` não lê texto descartado sem barra. Respeita "Liberar comandos" (019).
 - RF4 Ignora edição, eco e reentrega; `assume` (`Shared::claim`) uma vez por mensagem,
   antes de gastar tokens ou mostrar "digitando".
-- RF5 Ativação por chat, **desligada por padrão**: o dono manda `/claude on|off|status` no
-  chat (papel `comando`). `on` avisa que a pergunta vai à Anthropic e gasta do limite da assinatura do dono.
-  Guardado em `settings` (`ia:<jid>`). `/claude ...` de não-dono: silêncio.
+- RF5 **Mudança 2026-12-19 (dono):** ativação **por conta, pelo painel** (Contas → "Ligar IA" /
+  "Desligar IA"), **desligada por padrão** e não herdada por conta nova. Sem comando de chat
+  (`/claude` não existe mais). Ligar mostra o aviso de custo/privacidade. Guardado em `settings`
+  (`ia_on`) da conta. Só a conta com a IA ligada reconhece o gatilho e faz `assume`; com duas
+  contas ligadas no mesmo grupo vale a regra de sempre (`Shared::claim`, uma só responde).
 - RF6 Sem Claude Code instalado e logado para o usuário do serviço (`claude auth status`): `on` avisa "indisponível" e nada é chamado.
 - RF7 Uma pergunta = no máximo uma chamada, sem retry nem troca de modelo.
 - RF8 Envia só o texto após o prefixo (sem autor, JID, citação, dados do grupo). Nada de
@@ -41,8 +43,7 @@ Emenda 1.4.0: gatilho sem barra em chat `comando` e envio de texto a serviço ex
 (Anthropic) só em chat ligado pelo dono. P1/P2/P4 mantidos.
 
 ## Ativar / desativar
-Instalar o Claude Code e logar **como o usuário do serviço** (`sudo -u silicon -H claude`; em servidor sem navegador, `claude setup-token` e `CLAUDE_CODE_OAUTH_TOKEN` num drop-in fora do git — não verificado). Por chat:
-`/claude on` e `/claude off`. Revogar tudo: `claude /logout` do usuário do serviço (ou remover o token) e reiniciar.
+Instalar o Claude Code e logar **como o usuário do serviço** (`sudo -u silicon -H claude`; em servidor sem navegador, `claude setup-token` e `CLAUDE_CODE_OAUTH_TOKEN` num drop-in fora do git — não verificado). Ligar/desligar: painel, Contas, botão da conta. Revogar tudo: `claude /logout` do usuário do serviço (ou remover o token) e reiniciar.
 
 ## Não faz
 Histórico, ferramentas, imagens, painel de IA, resposta em grupo sem ativação.

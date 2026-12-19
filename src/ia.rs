@@ -11,7 +11,7 @@ const PRAZO: Duration = Duration::from_secs(30);
 const SYSTEM: &str = "Você é o Silicon, o bot de um grupo de amigos. Responda em português brasileiro em uma a três frases curtas. Responda primeiro à pergunta e use uma piada leve se combinar com o assunto. Se for sério, seja direto e acolhedor. Sem humilhar ninguém, inventar fatos ou fingir acesso ao grupo ou à internet. Quando faltar contexto, peça só o detalhe que falta. Não comece com comandos nem com a palavra de ativação.";
 
 pub const EXEMPLO: &str = "Escreva *claude* e a pergunta. Exemplo: _claude por que o céu é azul?_";
-pub const AVISO_ON: &str = "IA ligada neste chat. Cada pergunta (só o texto, sem nome nem número) vai para a Anthropic e gasta do limite da assinatura do dono. Evite dados sensíveis.";
+pub const AVISO_ON: &str = "IA ligada nesta conta. Cada pergunta (só o texto, sem nome nem número) vai para a Anthropic e gasta do limite da assinatura do dono. Evite dados sensíveis.";
 
 #[derive(Debug, PartialEq)]
 pub enum Trigger<'a> {
@@ -32,28 +32,6 @@ pub fn parse(text: &str) -> Trigger<'_> {
         "" => Trigger::Vazio,
         q => Trigger::Pergunta(q),
     }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum IaCmd {
-    On,
-    Off,
-    Status,
-    Uso,
-}
-
-/// `/claude on|off|status` (dono). Outro argumento vira `Uso`.
-pub fn parse_cmd(text: &str) -> Option<IaCmd> {
-    let mut w = text.split_whitespace();
-    if !w.next()?.eq_ignore_ascii_case("/claude") {
-        return None;
-    }
-    Some(match w.next().map(str::to_lowercase).as_deref() {
-        Some("on") => IaCmd::On,
-        Some("off") => IaCmd::Off,
-        Some("status") => IaCmd::Status,
-        _ => IaCmd::Uso,
-    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -182,16 +160,6 @@ mod tests {
         ] {
             assert_eq!(parse(n), Trigger::None, "{n}");
         }
-    }
-
-    #[test]
-    fn comando() {
-        assert_eq!(parse_cmd("/claude on"), Some(IaCmd::On));
-        assert_eq!(parse_cmd("/CLAUDE off"), Some(IaCmd::Off));
-        assert_eq!(parse_cmd("/claude status"), Some(IaCmd::Status));
-        assert_eq!(parse_cmd("/claude"), Some(IaCmd::Uso));
-        assert_eq!(parse_cmd("claude on"), None);
-        assert_eq!(parse_cmd("/claudex on"), None);
     }
 
     #[test]

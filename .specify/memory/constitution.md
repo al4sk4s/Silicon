@@ -32,7 +32,7 @@ começar com `/`; qualquer outra coisa é ignorada sem leitura. Chat `monitorado
 nunca recebe resposta, nem do dono. O comando do dono em chat sem papel **não libera
 ninguém** além dele (só `/c allow` atribui papel).
 
-**Exceção (1.4.0):** em chat `comando` com IA ligada pelo dono (`/claude on`, desligada por
+**Exceção (1.4.0):** em chat `comando` com a IA da conta ligada pelo dono no painel (desligada por
 padrão), uma mensagem iniciada por `claude` também é comando, sem barra. Sem papel,
 `monitorado` ou `alerta`: nada é lido. Só o texto da pergunta sai do bot, para a Anthropic;
 nunca autor, JID, citação ou dados do grupo, e nada disso é registrado.

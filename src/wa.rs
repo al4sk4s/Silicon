@@ -421,7 +421,7 @@ async fn ia_flow(st: &AppState, sent: &Sent, ctx: &MessageContext, chat: &str, t
     use crate::ia::{MAX_Q, PER_MIN, Trigger};
     use crate::stickers::limit::Verdict;
     let trig = crate::ia::parse(text);
-    if trig == Trigger::None || !st.store.ia_on(chat) {
+    if trig == Trigger::None || !st.store.ia_on() {
         return;
     }
     if !assume(st, ctx).await {
@@ -525,33 +525,6 @@ async fn on_message(st: Arc<AppState>, sent: Arc<Sent>, ctx: MessageContext) {
         if !owner_only && let Some(t) = ctx.message.text_content() {
             ia_flow(&st, &sent, &ctx, &chat, t).await;
         }
-        return;
-    }
-    if !owner_only
-        && admin
-        && let Some(c) = crate::ia::parse_cmd(text)
-    {
-        if !assume(&st, &ctx).await {
-            return;
-        }
-        pause_for(&st, &ctx).await;
-        let t = match c {
-            crate::ia::IaCmd::On if !crate::ia::pronto().await => {
-                crate::ia::IaErr::SemChave.reply()
-            }
-            crate::ia::IaCmd::On => match st.store.set_ia_on(&chat, true) {
-                Ok(()) => crate::ia::AVISO_ON,
-                Err(_) => variante(SALVAR),
-            },
-            crate::ia::IaCmd::Off => match st.store.set_ia_on(&chat, false) {
-                Ok(()) => "IA desligada neste chat.",
-                Err(_) => variante(SALVAR),
-            },
-            crate::ia::IaCmd::Status if st.store.ia_on(&chat) => "IA: ligada neste chat.",
-            crate::ia::IaCmd::Status => "IA: desligada neste chat.",
-            crate::ia::IaCmd::Uso => "Uso: /claude on | off | status",
-        };
-        say(&ctx, &sent, t).await;
         return;
     }
     if admin && let Some(c) = parse_chat_cmd(text) {

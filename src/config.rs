@@ -189,13 +189,13 @@ impl Store {
         Ok(self.get("commands_on")?.as_deref() != Some("0"))
     }
 
-    /// Spec 020: IA por chat, desligada por padrão.
-    pub fn ia_on(&self, chat: &str) -> bool {
-        matches!(self.get(&format!("ia:{chat}")), Ok(Some(v)) if v == "1")
+    /// Spec 020: IA por conta (painel), desligada por padrão; não é herdada por conta nova.
+    pub fn ia_on(&self) -> bool {
+        matches!(self.get("ia_on"), Ok(Some(v)) if v == "1")
     }
 
-    pub fn set_ia_on(&self, chat: &str, on: bool) -> Result<()> {
-        self.set(&format!("ia:{chat}"), if on { "1" } else { "0" })
+    pub fn set_ia_on(&self, on: bool) -> Result<()> {
+        self.set("ia_on", if on { "1" } else { "0" })
     }
 
     pub fn set_commands_on(&self, on: bool) -> Result<()> {
@@ -639,13 +639,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ia_desligada_por_padrao_e_por_chat() {
-        let s = Store::memory().unwrap();
-        assert!(!s.ia_on("a@g.us"));
-        s.set_ia_on("a@g.us", true).unwrap();
-        assert!(s.ia_on("a@g.us") && !s.ia_on("b@g.us"));
-        s.set_ia_on("a@g.us", false).unwrap();
-        assert!(!s.ia_on("a@g.us"));
+    fn ia_desligada_por_padrao_e_por_conta() {
+        let (a, b) = (Store::memory().unwrap(), Store::memory().unwrap());
+        assert!(!a.ia_on());
+        a.set_ia_on(true).unwrap();
+        assert!(a.ia_on() && !b.ia_on());
+        a.set_ia_on(false).unwrap();
+        assert!(!a.ia_on());
     }
 
     #[test]
